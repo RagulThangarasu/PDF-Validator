@@ -49,6 +49,12 @@ def check(u: Unit) -> list[Finding]:
     lcfg, rcfg = u.cfg["layout"], u.cfg["report"]
     if not lcfg.get("enabled", True):
         return []
+    if not lcfg.get("compare_with_prod", True):
+        # layout is judged on stage against the spec; the list markers themselves (a bullet or number
+        # missing, another numbering style / format, out of sequence) are content and still compared;
+        # where the bullets sit (marker position, gap to the text, hanging indent) too, unless turned off
+        from . import caption_rows
+        return _bullets(u, positions=lcfg.get("compare_bullets_with_prod", True)) + caption_rows.check(u)
     tol_i, tol_a, tol_lh = lcfg["indent_tolerance"], lcfg["align_tolerance"], lcfg["line_height_tolerance_em"]
     A, B = u.a, u.b
     starts = [(i, j) for i, j in u.pairs if A.words[i].line_start and B.words[j].line_start]
@@ -96,6 +102,8 @@ def check(u: Unit) -> list[Finding]:
                 {"property": "space-above", "baseline": round(ga, 2), "candidate": round(gb, 2)},
                 links=paired_locs(A, B, [(u.a_anchor.word, u.b_anchor.word)]),
             ))
+    from . import caption_rows
+    findings += caption_rows.check(u)
     return findings
 
 
@@ -136,7 +144,7 @@ def _wraps(u: Unit) -> list[Finding]:
         findings.append(Finding(
             "layout", lcfg.get("severity", {}).get("line-wrap", "info"),
             f"[{role}] line-wrap: same text wraps to the next line at a different place ({len(ps)}): "
-            + "; ".join(examples[:3]) + (" …" if len(ps) > 3 else ""),
+            + "; ".join(examples),
             a_locs, b_locs,
             {"role": role, "property": "line-wrap", "places": len(ps), "examples": examples[:50]},
             types=["line-wrap"],
@@ -167,8 +175,13 @@ def _marker_test(lcfg: dict):
     enum = re.compile(lcfg["list_marker"]) if lcfg.get("list_marker") else None
     cats = set(lcfg.get("list_symbol_categories", []))
     # a bullet is one glyph, maybe repeated ("•", "--"): "◄/►" starting a wrapped line is not a bullet
+    # ordinary punctuation is not a bullet: a "." "," "/" wrapped to the start of a line ends the text before it
+    plain = set(".,:;!?/\\'\"()[]{}@#%&_|")
+    # Chinese / Japanese sentence punctuation (。，、：「」（）…) wraps to the start of a line like any
+    # character: it is never a bullet
+    plain |= set("。，、；：！？「」『』（）【】〈〉《》…・")
     return lambda t: bool(t) and ((enum is not None and enum.match(t) is not None)
-                                  or (bool(cats) and len(set(t)) == 1 and len(t) <= 3
+                                  or (bool(cats) and len(set(t)) == 1 and len(t) <= 3 and t[0] not in plain
                                       and all(unicodedata.category(c) in cats for c in t)))
 
 
@@ -212,8 +225,20 @@ def _list_items(doc: Doc, rng: tuple[int, int], is_marker, tol_em: float, max_ga
                       for li in row_lines[doc.words[f].page])
         return None if between else m
 
+    def marker_above(f: int) -> int | None:
+        """A marker-only line just above word f, ending where its text starts (“5.” set a line higher
+        than “WAN/LAN port”): the item's number, out of line with its text."""
+        wf = doc.words[f]
+        em = max(wf.style.size, 1)
+        cands = [m for m in lone_by_page.get(wf.page, []) if m not in marker_claims and not same_row(doc, m, f)
+                 and wf.bbox[1] - 1.5 * em <= doc.words[m].bbox[3] <= wf.bbox[1] + 0.25 * em
+                 and doc.words[m].bbox[1] < wf.bbox[1] - 0.3 * em
+                 and -1.5 <= wf.bbox[0] - doc.words[m].bbox[2] <= 3 * em]
+        return max(cands, key=lambda m: doc.words[m].bbox[3], default=None)
+
     items: dict[int, dict] = {}
     owner: dict[int, dict | None] = {}  # line -> the list item it belongs to (None: plain text line)
+    marker_claims: dict[int, int] = {}  # marker word -> first text word of the item it introduces
     cur = page = None
     for li in range(l0, l1):  # reading order: items and their wrapped lines
         if li in lone:
@@ -226,15 +251,34 @@ def _list_items(doc: Doc, rng: tuple[int, int], is_marker, tol_em: float, max_ga
         if w.page != page:
             page, cur = w.page, None
         m = t = None
+        above = False
         if len(ws) >= 2 and is_marker(w.text) and not is_marker(doc.words[f + 1].text):
             m, t = f, f + 1
         elif not is_marker(w.text):
             m, t = marker_left_of(f), f
-        if m is not None:
-            cur = items[t] = {"marker": m, "text": t, "ref": None, "hang": None, "line": li}
+            if m is None:  # no number on the row: one set a line above the text
+                m = marker_above(f)
+                above = m is not None
+        if m is not None and m in marker_claims:
+            # The same marker can be seen from multiple extracted lines (e.g. wrapped text in a table cell).
+            # Reuse the original item instead of creating duplicate "marker missing" findings.
+            cur = items.get(marker_claims[m])
+        elif m is not None:
+            # out of line with its text: the number's middle clearly higher than the text's (“5.” set over
+            # “WAN/LAN port”) - however the PDF stores the two (one line or two)
+            mw_, tw_ = doc.words[m], doc.words[t]
+            above = above or ((tw_.bbox[1] + tw_.bbox[3]) - (mw_.bbox[1] + mw_.bbox[3])) / 2 > 0.4 * max(tw_.style.size, 1)
+            cur = items[t] = {"marker": m, "text": t, "ref": None, "hang": None, "line": li, "above": above}
+            marker_claims[m] = t
         elif cur is not None and doc.lines[li].block == doc.lines[doc.words[cur["text"]].line].block:
             if cur["hang"] is None:  # first wrapped line of the item
                 cur["hang"] = w.bbox[0] - doc.words[cur["text"]].bbox[0]
+                # the wrapped line should resume under the item's own text, not under its number/bullet:
+                # a line starting at (or left of) the marker's own x reads as "under the number" to a reader
+                mk = doc.words[cur["marker"]]
+                if w.bbox[0] <= mk.bbox[0] + tol_em * max(w.style.size, 1):
+                    cur["wrap_under_marker"] = True
+                    cur["wrap_bbox"] = tuple(doc.lines[li].bbox)
         else:
             cur = None
         owner[li] = cur
@@ -243,8 +287,10 @@ def _list_items(doc: Doc, rng: tuple[int, int], is_marker, tol_em: float, max_ga
     # column of a table first): the closest line physically above that overlaps the start
     # of the item (marker + first word) - the same column, never a callout further right.
     # A plain line is the list's introduction; an item line (or its wrapped line) passes
-    # on its own introduction. A list with no line close above it (the first list in a
-    # table cell) is measured against its own first marker: its items must line up.
+    # on its own introduction. A list with no line close above it (beside a picture, right
+    # after a heading with a picture or gap between, the first thing in a table cell) is
+    # measured against the page's own content margin instead: a self-reference would always
+    # read as "0", silently hiding the whole list sliding right or left as one block.
     by_page: dict[int, list[int]] = defaultdict(list)
     for li in owner:
         by_page[doc.lines[li].page].append(li)
@@ -264,17 +310,24 @@ def _list_items(doc: Doc, rng: tuple[int, int], is_marker, tol_em: float, max_ga
                  and doc.lines[li].bbox[0] <= x1 and doc.lines[li].bbox[2] >= x0
                  and (bound is None or doc.lines[li].bbox[0] >= bound)]
         li = max(above, key=lambda k: doc.lines[k].bbox[3], default=None)
-        if li is not None and owner[li] is not None:
+        if li is not None and owner[li] is not None and "ref_kind" in owner[li]:
             it["ref"], it["ref_kind"] = owner[li]["ref"], owner[li]["ref_kind"]  # same list: its introduction
+        # (an item above that is not measured yet - side-by-side lists, or one starting level with
+        # this one - gives nothing to inherit: measure this item on its own below)
         elif li is not None and top - doc.lines[li].bbox[3] <= max_gap_em * mw.style.size:
             it["ref"], it["ref_kind"] = doc.lines[li].bbox[0], "intro"
         else:
-            it["ref"], it["ref_kind"] = x0, "first item"
+            # 0.0 means the page's own margin was never measured (defensive only - a real page always
+            # has one): self-reference rather than compare against a meaningless "0"
+            margin = doc.left(mw.page)
+            it["ref"], it["ref_kind"] = (margin, "margin") if margin > 0 else (x0, "first item")
         # which list the item belongs to: the item above at the same marker position
         # (walking out of any sub-list in between); an item further right starts a sub-list
         o = owner[li] if li is not None else None
         while o is not None and doc.words[o["marker"]].bbox[0] > x0 + slack:
             o = o.get("parent")
+        if o is not None and "list" not in o:  # the item above is not placed yet (side-by-side lists)
+            o = None
         if o is not None and abs(doc.words[o["marker"]].bbox[0] - x0) <= slack:
             it["list"], it["parent"] = o["list"], o.get("parent")
         else:
@@ -363,7 +416,8 @@ def _item_pairs(u: Unit, ia: dict, ib: dict, min_words: int = 3) -> list[tuple[i
                 out.append(w.norm)
         return tuple(out)
 
-    same = lambda x, y: min(len(x), len(y)) >= min_words and x[:len(y)] == y[:len(x)]
+    # the same first line - however short (“WAN/LAN port”, “Lid”) - or, from min_words on, one the start of the other
+    same = lambda x, y: (bool(x) and x == y) or (min(len(x), len(y)) >= min_words and x[:len(y)] == y[:len(x)])
     pairs = [(i, j) for i, j in u.pairs if not (i in ia and j in ib) or same(text(u.a, i), text(u.b, j))]
     done_a, done_b = {i for i, _ in pairs}, {j for _, j in pairs}
     ta = {i: text(u.a, i) for i in ia if i not in done_a}
@@ -377,11 +431,39 @@ def _item_pairs(u: Unit, ia: dict, ib: dict, min_words: int = 3) -> list[tuple[i
     return out
 
 
-def _bullets(u: Unit) -> list[Finding]:
-    """Bullet / numbered list alignment, compared on items whose text matched."""
+MARKER_KINDS = {"bullet marker", "numbering style", "numbering format", "numbering sequence", "marker glued"}
+
+# interchangeable bullet glyphs ("-" used as a bullet, "•" ...): a design choice, not a content/marker
+# issue - stage using one where prod uses another is not reported
+_BULLET_GLYPHS = set("•●▪■◦‣·-–—*")
+
+
+def _marker_same_row(doc: Doc, wb, mark_text: str) -> bool:
+    """The marker's exact text sits elsewhere on the word's row (a table's own "No." column, read as
+    its own cell next to the text, not glued before it like a hanging-indent list): present, only
+    laid out differently - not a missing marker."""
+    cy = (wb.bbox[1] + wb.bbox[3]) / 2
+    half = max((wb.bbox[3] - wb.bbox[1]) / 2, 1.0)
+    return any(w.page == wb.page and w is not wb and w.text == mark_text
+               and abs((w.bbox[1] + w.bbox[3]) / 2 - cy) <= half for w in doc.words)
+
+
+def _in_table(d: Doc, k: int) -> bool:
+    """Word k inside a table the detector found (grid or rules only)."""
+    from . import tables
+    w = d.words[k]
+    cx, cy = (w.bbox[0] + w.bbox[2]) / 2, (w.bbox[1] + w.bbox[3]) / 2
+    return any(t[1][0] - 1 <= cx <= t[1][2] + 1 and t[1][1] - 1 <= cy <= t[1][3] + 1 and len(t[2]) >= 2
+               for t in tables._raw(d, w.page))
+
+
+def _bullets(u: Unit, positions: bool = True) -> list[Finding]:
+    """Bullet / numbered list alignment, compared on items whose text matched.
+    positions=False: only the markers (missing, different, numbering), not where they sit."""
     lcfg, rcfg = u.cfg["layout"], u.cfg["report"]
     if not lcfg.get("check_bullets", True):
         return []
+    positions = positions and lcfg.get("check_bullet_position", True)
     marker, tol = _marker_test(lcfg), lcfg.get("bullet_tolerance_em", lcfg["line_height_tolerance_em"])
     A, B = u.a, u.b
     gap = lcfg["bullet_intro_max_gap_em"]
@@ -393,11 +475,22 @@ def _bullets(u: Unit) -> list[Finding]:
     line_start = lambda d, k: d.words[k].line_start
     kind_of = lambda d, x: (f"numbered {x['style']}" if x.get("style") else f"bullet “{d.words[x['marker']].text}”")
     groups: dict[tuple, list] = defaultdict(list)
+    # absolute (not a prod-vs-stage difference): a wrapped line resuming under the NUMBER instead of
+    # under the item's own text reads wrong on its own, whether or not the other side has the same bug
+    wrap_findings: list[Finding] = []
     for i, j in _item_pairs(u, ia, ib):
         xa, xb = ia.get(i), ib.get(j)
         if not xa and not xb:
             continue
         wa, wb = A.words[i], B.words[j]
+        if (xa and _cells_apart(A, xa["marker"], i)) or (xb and _cells_apart(B, xb["marker"], j)):
+            # the “marker” is a table's numbering column (“12.” in the “No.” cell, “Dashboard” in the next one):
+            # a column of the table, not a list marker - neither its presence nor its place is a list issue
+            continue
+        # a list inside a table cell is not checked at all ([layout] check_bullets_in_tables): the cell
+        # is laid out by the table, and its markers are the table's own styling, not the document's lists
+        if not lcfg.get("check_bullets_in_tables", False) and (_in_table(A, i) or _in_table(B, j)):
+            continue
         if not (xa and xb):  # a bullet / number on one side only, the other side's text starts its line plainly
             if (xa and line_start(B, j)) or (xb and line_start(A, i)):
                 groups[(wa.role, "bullet marker", kind_of(A, xa) if xa else "none",
@@ -406,7 +499,9 @@ def _bullets(u: Unit) -> list[Finding]:
         em_a, em_b = max(wa.style.size, 1), max(wb.style.size, 1)
         ma, mb = A.words[xa["marker"]], B.words[xb["marker"]]
         symbol = lambda t: not any(c.isalnum() for c in t)  # a bullet glyph; numbers / letters are content
-        if ma.text != mb.text and symbol(ma.text) and symbol(mb.text):
+        both_bullets = lcfg.get("ignore_bullet_glyph", True) and \
+            ma.text.strip() in _BULLET_GLYPHS and mb.text.strip() in _BULLET_GLYPHS
+        if ma.text != mb.text and symbol(ma.text) and symbol(mb.text) and not both_bullets:
             groups[(wa.role, "bullet marker", f"“{ma.text}”", f"“{mb.text}”")].append((xa, xb, i, j))
         if xa.get("enum") and xb.get("enum"):
             # numbering: style (a, b, c vs i, ii, iii vs 1, 2, 3), format (a. vs a) vs (a)), sequence
@@ -422,9 +517,39 @@ def _bullets(u: Unit) -> list[Finding]:
                 groups[(wa.role, "numbering sequence", f"“{ma.text}”",
                         f"“{mb.text}” {what_b}" + (f" (expected “{xb['enum'][1].replace('X', exp)}”)" if exp else ""))
                        ].append((xa, xb, i, j))
+            elif (xa.get("value") is not None and xb.get("value") is not None
+                  and xa["value"] != xb["value"]):
+                # The same step, numbered differently: prod counts "5." where stage says "1.". Stage has
+                # broken one list into several, so every item starts its own list - and a list that starts
+                # at 1 counts as in sequence (see in_sequence above), which is why a whole procedure
+                # renumbered to "1." over and over raised nothing at all. The item is matched to prod's,
+                # so comparing the two numbers is what catches it.
+                groups[(wa.role, "numbering sequence", f"“{ma.text}”",
+                        f"“{mb.text}” where prod numbers it “{ma.text}”"
+                        + (" (the list starts again here)" if xb["value"] == 1 and xa["value"] > 1 else ""))
+                       ].append((xa, xb, i, j))
         elif (xa.get("enum") is None) != (xb.get("enum") is None):  # numbered on one side, bullet on the other
             groups[(wa.role, "numbering style", xa.get("style") or f"bullet “{ma.text}”",
                     xb.get("style") or f"bullet “{mb.text}”")].append((xa, xb, i, j))
+        # the marker touching its text ("15.12 V trigger jack", "16.RS-232"): no visible space in stage
+        # where prod has one. Checked on its own - the gap is far smaller than the alignment tolerance
+        glue = lcfg.get("bullet_glued_em", 0.12)
+        gap_a, gap_b = (wa.bbox[0] - ma.bbox[2]) / em_a, (wb.bbox[0] - mb.bbox[2]) / em_b
+        if gap_b < glue <= gap_a / 2 and wb.page == mb.page and abs(wb.bbox[1] - mb.bbox[1]) < em_b:
+            groups[(wa.role, "marker glued", "", "")].append((xa, xb, i, j))  # one finding per role: gaps in the message
+        if xb.get("above") and not xa.get("above"):
+            # the number a line above its text (“5.” over “WAN/LAN port”), where prod sets it beside the text
+            groups[(wa.role, "marker above", "beside its text", "a line above its text")].append((xa, xb, i, j))
+        if not positions:
+            continue
+        if _cells_apart(A, xa["marker"], i) or _cells_apart(B, xb["marker"], j):
+            # “A.” in a table's “No.” column, “Lid” in the “Item” column: two cells, not a list item - the
+            # space between them is the column layout, not a bullet gap / indent
+            continue
+        if _in_table(A, i) or _in_table(B, j):
+            # where a list inside a table cell sits is the cell's own layout - never compared, even when
+            # check_bullets_in_tables brings the markers themselves back
+            continue
         vals = {
             # only comparable when both are measured against the same kind of line
             "bullet indent": ((ma.bbox[0] - xa["ref"]) / em_a, (mb.bbox[0] - xb["ref"]) / em_b)
@@ -436,37 +561,264 @@ def _bullets(u: Unit) -> list[Finding]:
         for prop, (va, vb) in vals.items():
             if va is not None and vb is not None and abs(va - vb) > tol:
                 groups[(wa.role, prop, f"{va:+.1f}em", f"{vb:+.1f}em")].append((xa, xb, i, j))
+        for side, x, d in (("prod", xa, A), ("stage", xb, B)):
+            if not x.get("wrap_under_marker"):
+                continue
+            mk = d.words[x["marker"]]
+            box = (min(mk.bbox[0], x["wrap_bbox"][0]), mk.bbox[1], max(mk.bbox[2], x["wrap_bbox"][2]), x["wrap_bbox"][3])
+            loc = [Loc(mk.page, box)]
+            wrap_findings.append(Finding(
+                "layout", lcfg.get("severity", {}).get("indent", "warning"),
+                f"[{wa.role}] Wrapped line not indented under the text in {side}: the continuation sits "
+                f"under the number (“{mk.text}”) instead of under “{_item_start(d, x['text'])}”",
+                loc if side == "prod" else [], loc if side == "stage" else [],
+                {"role": wa.role, "kind": "wrap under number", "side": side},
+                types=["wrap under number", "bullet"]))
+
+    # which item a paragraph belongs to is the list's structure (like a missing bullet), not a
+    # measurement: compared with prod even when positions are judged against the spec only
+    level_findings = _levels(u, ia, ib, tol, marker)
 
     what = {"bullet indent": "marker position from the line introducing the list", "bullet gap": "space between marker and text",
+            "marker glued": "no space between the list number / bullet and its text in stage",
             "hanging indent": "wrapped lines from the item text", "bullet marker": "list marker",
             "numbering style": "how the list is numbered", "numbering format": "punctuation around the number",
-            "numbering sequence": "the number does not follow the item before it"}
+            "numbering sequence": "the number does not follow the item before it",
+            "marker above": "the list number is not on its item's line"}
     findings = []
     for (role, prop, x, y), items in sorted(groups.items(), key=lambda kv: -len(kv[1])):
         if len(items) < lcfg.get("min_lines", 1):
             continue
+        # the marker itself (added, missing, another bullet or dash, numbering, no space after it) is
+        # content; only where it sits (indent, gap, hanging indent) is layout
+        check = "content" if prop in MARKER_KINDS else "layout"
         a_idx = [k for xa, _, i, _ in items for k in ([xa["marker"], i] if xa else [i])]
         b_idx = [k for _, xb, _, j in items for k in ([xb["marker"], j] if xb else [j])]
         # link each marker to its counterpart - or, when it is missing on one side, to the spot
         # where it should be (the item's first word), so both screenshots show the same item
         pairs = [p for xa, xb, i, j in items
                  for p in [(xa["marker"] if xa else i, xb["marker"] if xb else j), (i, j)]]
-        eg = "; ".join(f"“{_item_start(A, i)}”" for _, _, i, _ in items[:3])
+        eg = "; ".join(f"“{_item_start(A, i)}”" for _, _, i, _ in items)
         text = f"[{role}] {prop} ({what[prop]}): {x} → {y} ({len(items)} items, e.g. {eg})"
         if prop == "bullet marker" and "none" in (x, y):
+            # a bullet / number added or dropped: one finding per item, so each place is listed and shown
+            added = x == "none"
+            for xa, xb, i, j in items:
+                mark = (B.words[xb["marker"]] if added else A.words[xa["marker"]]).text
+                if not added and _marker_same_row(B, B.words[j], mark):
+                    continue  # the number is there, read as its own table cell/column, not glued to the text
+                # a number far left of the text on its row is not that text's list number: a step number beside a
+                # figure ("2." under the picture column, "Remark:" in the text column 250 pt to its right)
+                mw, tw = (B.words[xb["marker"]], B.words[j]) if added else (A.words[xa["marker"]], A.words[i])
+                if tw.bbox[0] - mw.bbox[2] > 6 * max(tw.style.size, 1):
+                    continue
+                a1, b1 = ([i] if added else [xa["marker"], i]), ([xb["marker"], j] if added else [j])
+                findings.append(Finding(
+                    check, lcfg.get("severity", {}).get("indent", "warning"),
+                    (f"{_marker_name(mark)} added in stage: “{mark}” before “{_item_start(A, i)}” (none in prod)" if added else
+                     f"{_marker_name(mark)} missing in stage: “{mark}” before “{_item_start(A, i)}” in prod, none in stage"),
+                    locs(A, a1, rcfg["max_locs"]), locs(B, b1, rcfg["max_locs"]),
+                    {"role": role, "property": "indent", "kind": prop, "baseline": x, "candidate": y, "lines": 1},
+                    types=["bullet marker", "indent", "bullet"],
+                    links=paired_locs(A, B, [(xa["marker"] if xa else i, xb["marker"] if xb else j), (i, j)], rcfg["max_locs"])))
+            continue
+        if False:
             side, d, key = ("stage", A, 0) if y == "none" else ("prod", B, 1)
             marks = ", ".join(dict.fromkeys(f"“{d.words[it[key]['marker']].text}”" for it in items))
             has = "prod" if side == "stage" else "stage"
             text = (f"[{role}] List marker missing in {side}: {marks} before the items in {has}, "
                     f"none in {side} ({len(items)} items, e.g. {eg})")
+        if prop == "marker above":
+            marks = ", ".join(dict.fromkeys(f"“{B.words[it[1]['marker']].text}”" for it in items))
+            text = (f"[{role}] List number not aligned with its item in stage: {marks} sit a line above the item text "
+                    f"instead of beside it as in prod ({len(items)} items, e.g. {eg})")
+        if prop == "marker glued":
+            marks = ", ".join(dict.fromkeys(f"“{B.words[it[1]['marker']].text}”" for it in items))
+            gap = lambda d, k, it: (d.words[it[k + 2]].bbox[0] - d.words[it[k]["marker"]].bbox[2]) / max(d.words[it[k + 2]].style.size, 1)
+            x = f"{sum(gap(A, 0, it) for it in items) / len(items):+.2f}em"
+            y = f"{sum(gap(B, 1, it) for it in items) / len(items):+.2f}em"
+            text = (f"[{role}] List number / bullet touches its text in stage: no space after {marks} "
+                    f"(gap {y} in stage, {x} in prod; {len(items)} items, e.g. {eg})")
         findings.append(Finding(
-            "layout", lcfg.get("severity", {}).get("indent", "warning"),
+            check, lcfg.get("severity", {}).get("indent", "warning"),
             text,
             locs(A, a_idx, rcfg["max_locs"]), locs(B, b_idx, rcfg["max_locs"]),
             {"role": role, "property": "indent", "kind": prop, "baseline": x, "candidate": y, "lines": len(items)},
-            types=["indent", "bullet"], links=paired_locs(A, B, pairs, rcfg["max_locs"]),
+            types=[prop, "bullet"] if prop in MARKER_KINDS else ["marker above", "bullet"] if prop == "marker above"
+            else ["indent", "bullet"],
+            links=paired_locs(A, B, pairs, rcfg["max_locs"]),
         ))
+    return findings + level_findings + wrap_findings
+
+
+_BOXES: dict[tuple, list] = {}
+
+
+def _boxes(d: Doc, page: int) -> list[tuple]:
+    """Shaded or framed rectangles on a page (callouts, notes): text in one is set by the box."""
+    key = (d.path, page)
+    if key not in _BOXES:
+        out = []
+        try:
+            import pymupdf
+            with pymupdf.open(d.path) as pdf:
+                for dr in pdf[page].get_drawings():
+                    r = dr["rect"]
+                    if r.width > 80 and r.height > 14 and (dr.get("fill") is not None or
+                                                            any(it[0] == "re" for it in dr["items"])):
+                        out.append(tuple(r))
+        except Exception:
+            pass
+        _BOXES[key] = out
+    return _BOXES[key]
+
+
+def _in_box(d: Doc, li: int) -> tuple | None:
+    b = d.lines[li].bbox
+    return next((r for r in _boxes(d, d.lines[li].page)
+                 if r[0] - 1 <= b[0] and b[2] <= r[2] + 1 and r[1] - 1 <= b[1] and b[3] <= r[3] + 1), None)
+
+
+def _cells_apart(d: Doc, m: int, t: int) -> bool:
+    """Marker word m and text word t sit in different columns of a table on their page (a numbering
+    column beside an item column), by the table's column grid."""
+    from . import tables
+    wm, wt = d.words[m], d.words[t]
+    if wm.page != wt.page:
+        return False
+    cx = lambda w: (w.bbox[0] + w.bbox[2]) / 2
+    cy = lambda w: (w.bbox[1] + w.bbox[3]) / 2
+    for _, tbox, _, grid in tables._raw(d, wm.page):
+        if not all(tbox[0] - 1 <= cx(w) <= tbox[2] + 1 and tbox[1] - 1 <= cy(w) <= tbox[3] + 1 for w in (wm, wt)):
+            continue
+        col = lambda x: next((k for k, (x0, x1) in enumerate(grid) if x0 - 1 <= x <= x1 + 1), None)
+        cm, ct = col(cx(wm)), col(wt.bbox[0] + 1)
+        return cm is not None and ct is not None and cm != ct
+    return False
+
+
+def _shares_row(d: Doc, li: int) -> bool:
+    """Other text beside the line on the same row, or the line inside a table (it is not a
+    paragraph of its own: a cell's text sits in the cell's column, not the list's)."""
+    a = d.lines[li]
+    from . import tables
+    for t in tables._RAW.get((d.path, a.page)) or []:
+        r = t[1]
+        if r[0] - 1 <= a.bbox[0] and a.bbox[2] <= r[2] + 1 and r[1] - 1 <= a.bbox[1] and a.bbox[3] <= r[3] + 1:
+            return True
+    h = a.bbox[3] - a.bbox[1]
+    for k in range(max(0, li - 40), min(len(d.lines), li + 40)):
+        b = d.lines[k]
+        if k == li or b.page != a.page:
+            continue
+        ov = min(a.bbox[3], b.bbox[3]) - max(a.bbox[1], b.bbox[1])
+        if ov > 0.5 * min(h, b.bbox[3] - b.bbox[1]) and (b.bbox[0] >= a.bbox[2] or b.bbox[2] <= a.bbox[0]):
+            return True
+    return False
+
+
+def _owners(d: Doc, items: dict, rng: tuple[int, int], tol_em: float, is_marker) -> dict[int, int | None]:
+    """A list lays out in columns: the marker on the left, the item text on the right, and a nested
+    list's markers in its parent's text column. For each paragraph that starts a line (not an item
+    line, not a wrapped line of the paragraph above), the item whose text column it starts in - the
+    paragraph belongs to that item ("Do not use if tilted ..." set under the second bullet's text is
+    part of that bullet) - or None when it starts in no item's text column (body text)."""
+    if rng[0] >= rng[1]:
+        return {}
+    by_line = {it["line"]: t for t, it in items.items()}
+    out: dict[int, int | None] = {}
+    stack: list[int] = []
+    # x from the page's left margin: a list runs on over a page break (odd and even pages have
+    # other margins) and the paragraph at the top of the next page still belongs to its item
+    rel = lambda k: d.words[k].bbox[0] - d.left(d.words[k].page)
+    l0, l1 = d.words[rng[0]].line, d.words[rng[1] - 1].line + 1
+    for li in range(l0, l1):
+        ln = d.lines[li]
+        f = ln.first_word
+        if f < rng[0] or f >= rng[1]:
+            continue
+        tol = tol_em * max(d.words[f].style.size, 1)
+        if li in by_line:
+            t = by_line[li]
+            mx = rel(items[t]["marker"])
+            while stack and rel(items[stack[-1]]["marker"]) >= mx - tol:
+                stack.pop()  # a sibling or a shallower item closes the deeper ones
+            stack.append(t)
+            continue
+        nxt = d.lines[li + 1].first_word if li + 1 < len(d.lines) else len(d.words)
+        if nxt - f == 1 and is_marker(d.words[f].text):
+            continue  # a bullet stored as its own line
+        if _shares_row(d, li):
+            continue  # a table cell, a label beside a picture: columns of their own, not a list's
+        x = ln.bbox[0] - d.left(ln.page)
+
+        def owner_by(xof, at, st) -> int | None:
+            st = list(st)
+            while st and xof(st[-1]) > at + tol:
+                st.pop()
+            return st[-1] if st and abs(xof(st[-1]) - at) <= tol else None
+        # an item from an earlier page: margins measured on two pages may disagree, so it counts only
+        # when the page positions and the margin-relative ones say the same
+        carried = any(d.words[t].page != ln.page for t in stack)
+        if carried and owner_by(rel, x, stack) != owner_by(lambda k: d.words[k].bbox[0], ln.bbox[0], stack):
+            continue
+        while stack and rel(stack[-1]) > x + tol:
+            stack.pop()  # starts left of the item's text: not inside it
+        prev = d.lines[li - 1] if li > 0 else None
+        ended = d.words[f - 1].text[-1:] in ".:;!?。：" if f > 0 else True
+        if prev is not None and prev.block == ln.block and prev.page == ln.page and not ended:
+            continue  # the next line of a running paragraph: the hanging indent check covers it
+        own = stack[-1] if stack and abs(rel(stack[-1]) - x) <= tol else None
+        box = _in_box(d, li) if own is not None else None
+        if box is not None and _in_box(d, items[own]["line"]) != box:
+            own = None  # a note / tip box: its text is set by the box, not by the list above it
+        out[li] = own
+    return out
+
+
+def _levels(u: Unit, ia: dict, ib: dict, tol_em: float, is_marker) -> list[Finding]:
+    """A paragraph that belongs to a list item in prod (starts in that item's text column: under a
+    bullet's text, not under the number of the item above it) must belong to the same item in stage,
+    and body text must stay body text - the list's left / right columns are kept, not merged."""
+    lcfg, rcfg = u.cfg["layout"], u.cfg["report"]
+    A, B = u.a, u.b
+    oa, ob = _owners(A, ia, u.a_range, tol_em, is_marker), _owners(B, ib, u.b_range, tol_em, is_marker)
+    pair = dict(u.pairs)
+
+    def where(d: Doc, items: dict, t: int | None) -> str:
+        if t is None:
+            return "body text (no list item)"
+        mark = d.words[items[t]["marker"]].text
+        return f"the text of the “{mark}” item “{_item_start(d, t)}”"
+
+    findings = []
+    for li, own_a in oa.items():
+        f = A.lines[li].first_word
+        j = pair.get(f)
+        if j is None or not B.words[j].line_start or B.words[j].line not in ob:
+            continue
+        own_b = ob[B.words[j].line]
+        if own_a is None and own_b is None:
+            continue
+        if own_a is not None and (own_a not in pair or pair[own_a] == own_b):
+            continue  # same item (or its text is not matched: nothing to compare it with)
+        if own_a is None and own_b is not None and own_b not in pair.values():
+            continue
+        a_idx, b_idx = [f] + ([own_a] if own_a is not None else []), [j] + ([own_b] if own_b is not None else [])
+        findings.append(Finding(
+            "layout", lcfg.get("severity", {}).get("indent", "warning"),
+            f"List level differs in stage: “{_item_start(A, f, 8)}” starts under {where(A, ia, own_a)} in prod; "
+            f"in stage it starts under {where(B, ib, own_b)}",
+            locs(A, a_idx, rcfg["max_locs"]), locs(B, b_idx, rcfg["max_locs"]),
+            {"property": "indent", "kind": "list level", "lines": 1},
+            types=["list level", "indent", "bullet"],
+            links=paired_locs(A, B, [(f, j)] + ([(own_a, pair[own_a])] if own_a is not None and own_a in pair else []),
+                              rcfg["max_locs"])))
     return findings
+
+
+def _marker_name(mark: str) -> str:
+    return "List number" if any(c.isalnum() for c in mark) else "Bullet"
 
 
 def _item_start(d: Doc, i: int, n: int = 4) -> str:

@@ -1,0 +1,4 @@
+Bundled third-party libraries (served from this site, no CDN):
+- UTIF.js 3.1.0   (MIT)        https://github.com/photopea/UTIF.js
+- pako 2.1.0      (MIT/Zlib)   https://github.com/nodeca/pako
+- pdf.js 4.10.38  (Apache-2.0) https://github.com/mozilla/pdf.js

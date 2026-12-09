@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Image to high-density JPG</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--ink:#1f2a44;--mut:#5b6472;--line:#d9dce1;--acc:#0e7c7b;--bad:#c0392b;--ok:#1e8449;--bg:#f4f6f8}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:980px;margin:0 auto;padding:28px 20px 60px}h1{font-size:22px;margin:0 0 4px}p.sub{margin:0 0 18px;color:var(--mut)}
+#drop{border:2px dashed #9aa5b5;border-radius:14px;background:#fff;padding:38px 20px;text-align:center;cursor:pointer;transition:.15s}
+#drop.over{border-color:var(--acc);background:#e8f5f4}#drop b{font-size:17px}#drop small{display:block;margin-top:6px;color:var(--mut)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px}
+label{display:block;font-weight:600;font-size:12px;color:var(--mut);margin-bottom:4px}select,input[type=number]{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+input[type=range]{width:100%}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+button{padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;font:inherit;cursor:pointer}button.p{background:var(--ink);color:#fff;border-color:var(--ink)}button:disabled{opacity:.45;cursor:default}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}th{background:var(--ink);color:#fff;font-size:12px}
+.bar{height:6px;background:#e5e8ec;border-radius:3px;overflow:hidden;margin-top:5px;min-width:90px}.bar i{display:block;height:100%;width:0;background:var(--acc)}
+.ok{color:var(--ok);font-weight:600}.err{color:var(--bad);font-weight:600}.note{color:var(--mut);font-size:12px}
+#warn{display:none;background:#fcebc9;border:1px solid #e3c27a;color:#6b4a07;padding:10px 12px;border-radius:10px;margin-bottom:12px}
+</style></head><body><main>
+<h1>Image to high-density JPG</h1>
+<p class="sub">TIFF, TIF, PS, EPS, AI (and PDF, PNG, BMP, GIF, WEBP, JPG) in; sharp JPG out. Drop one file or many.</p>
+<div id="warn"><b>PS / EPS needs Ghostscript.</b> Install it once in Terminal: <code>brew install ghostscript</code>, then restart this tool. Other formats work without it.</div>
+<div id="drop"><b>Drag and drop images here</b><small>or click to choose several files at once</small>
+<input id="pick" type="file" multiple hidden accept=".tif,.tiff,.ps,.eps,.ai,.pdf,.png,.bmp,.gif,.webp,.jpg,.jpeg"></div>
+<div class="opts">
+ <div><label>Output density (dpi)</label><select id="dpi"><option>150</option><option selected>300</option><option>600</option><option>1200</option><option value="custom">Custom...</option></select>
+  <input id="dpic" type="number" min="1" max="4800" value="300" style="display:none;margin-top:6px"></div>
+ <div><label>JPG quality: <span id="qv">95</span></label><input id="q" type="range" min="60" max="100" value="95"></div>
+ <div><label>TIFF / PNG / JPG input</label><select id="mode"><option value="resample" selected>Resample up to the density</option><option value="keep">Keep pixels, set density tag only</option></select></div>
+ <div><label>File has no density stored</label><select id="assume"><option value="0" selected>Keep its pixels</option><option value="72">Assume 72 dpi (enlarge)</option><option value="96">Assume 96 dpi (enlarge)</option></select></div>
+ <div><label>Multi-page files</label><select id="pages"><option value="first" selected>First page only</option><option value="all">Every page (one JPG each)</option></select></div>
+</div>
+<div class="row"><button class="p" id="go" disabled>Convert</button><button id="clr">Clear list</button><button id="zip" disabled>Download all (ZIP)</button><button id="open">Open output folder</button><span class="note" id="where"></span></div>
+<table><thead><tr><th>File</th><th>Status</th><th>Output</th></tr></thead><tbody id="rows"><tr><td colspan="3" class="note">No files yet.</td></tr></tbody></table>
+<p class="note">AI, PS, EPS and PDF are drawn straight at the chosen density, so the extra pixels are real detail. Raster files (TIFF...) are enlarged with high-quality resampling, only when their stored density is lower than the target.</p>
+</main><script>
+const $=id=>document.getElementById(id);let queue=[],done=[];
+const ok=/\.(tif|tiff|ps|eps|ai|pdf|png|bmp|gif|webp|jpe?g)$/i;
+fetch('/status').then(r=>r.json()).then(s=>{$('where').textContent='Saved to '+s.out;if(!s.ghostscript)$('warn').style.display='block'});
+$('dpi').onchange=()=>{$('dpic').style.display=$('dpi').value=='custom'?'block':'none'};
+$('q').oninput=()=>$('qv').textContent=$('q').value;
+const dpi=()=>$('dpi').value=='custom'?+$('dpic').value||300:+$('dpi').value;
+function add(files){for(const f of files){const row=document.createElement('tr');
+ if(!ok.test(f.name)){row.innerHTML='<td>'+esc(f.name)+'</td><td class="err">Unsupported type</td><td></td>';}
+ else{row.innerHTML='<td>'+esc(f.name)+'<div class="note">'+(f.size/1048576).toFixed(1)+' MB</div></td><td class="st">Waiting<div class="bar"><i></i></div></td><td class="out"></td>';queue.push({f,row});}
+ if($('rows').querySelector('td[colspan]'))$('rows').innerHTML='';$('rows').appendChild(row);}
+ $('go').disabled=!queue.length}
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+$('drop').onclick=()=>$('pick').click();$('pick').onchange=e=>{add(e.target.files);e.target.value=''};
+['dragenter','dragover'].forEach(t=>$('drop').addEventListener(t,e=>{e.preventDefault();$('drop').classList.add('over')}));
+['dragleave','drop'].forEach(t=>$('drop').addEventListener(t,e=>{e.preventDefault();$('drop').classList.remove('over')}));
+$('drop').addEventListener('drop',e=>add(e.dataTransfer.files));
+window.addEventListener('dragover',e=>e.preventDefault());window.addEventListener('drop',e=>e.preventDefault());
+function send(job){return new Promise(res=>{const x=new XMLHttpRequest(),st=job.row.querySelector('.st'),bar=st.querySelector('i');
+ x.open('POST','/convert?'+new URLSearchParams({name:job.f.name,dpi:dpi(),quality:$('q').value,mode:$('mode').value,assume:$('assume').value,pages:$('pages').value}));
+ x.upload.onprogress=e=>{if(e.lengthComputable){bar.style.width=(e.loaded/e.total*60)+'%';st.firstChild.textContent=e.loaded<e.total?'Uploading':'Converting'}};
+ x.upload.onload=()=>{bar.style.width='70%';st.firstChild.textContent='Converting'};
+ x.onload=()=>{let r={};try{r=JSON.parse(x.responseText)}catch(_){}
+  if(x.status==200){bar.style.width='100%';st.innerHTML='<span class="ok">Done</span>';
+   job.row.querySelector('.out').innerHTML=r.files.map(o=>{done.push(o.name);return '<a href="/files/'+encodeURIComponent(o.name)+'" download>'+esc(o.name)+'</a><div class="note">'+o.width+' x '+o.height+' px at '+o.dpi+' dpi, '+(o.bytes/1048576).toFixed(1)+' MB'+(o.note?' - '+esc(o.note):'')+'</div>'}).join('')}
+  else st.innerHTML='<span class="err">Failed</span><div class="note">'+esc(r.error||('Error '+x.status))+'</div>';res()};
+ x.onerror=()=>{st.innerHTML='<span class="err">Failed</span><div class="note">Server not reachable</div>';res()};
+ x.send(job.f)})}
+$('go').onclick=async()=>{$('go').disabled=true;const jobs=queue;queue=[];
+ let i=0;const worker=async()=>{while(i<jobs.length)await send(jobs[i++])};await Promise.all([worker(),worker()]);$('zip').disabled=!done.length};
+$('zip').onclick=()=>{location.href='/zip?n='+encodeURIComponent(done.join('|'))};
+$('clr').onclick=()=>{queue=[];done=[];$('rows').innerHTML='<tr><td colspan="3" class="note">No files yet.</td></tr>';$('go').disabled=true;$('zip').disabled=true};
+$('open').onclick=()=>fetch('/open',{method:'POST'});
+</script></body></html>

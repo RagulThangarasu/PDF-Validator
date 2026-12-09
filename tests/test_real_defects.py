@@ -139,20 +139,20 @@ def d_section_duplicated(doc):
     doc.set_toc(toc)
 
 
+# "link to wrong section" (d_link_wrong_target) is not planted here any more: where a WORKING link
+# lands is not reported at all ([ignore] types) - only a link that does not work, or is gone.
 DEFECTS = {
     "missing word": (d_missing_word, {"Data missing"}),
     "extra text": (d_extra_text, {"Extra content"}),
     "missing space": (d_missing_space, {"Space after a word differs"}),
     "missing punctuation": (d_missing_punct, {"Punctuation differs"}),
     "link removed": (d_link_removed, {"Link not working"}),
-    "link to wrong section": (d_link_wrong_target, {"Link to wrong section"}),
     "image removed": (d_image_removed, {"Image missing", "Image / icon broken"}),
     "image replaced": (d_image_replaced, {"Different image"}),
     "table row removed": (d_row_removed, {"Table row missing"}),
     "table removed": (d_table_removed, {"Table missing"}),
     "tables merged": (d_tables_merged, {"Tables merged"}),
     "section missing": (d_section_missing, {"Section missing"}),
-    "section order": (d_section_order, {"Section in the wrong place"}),
     "section duplicated": (d_section_duplicated, {"Section duplicated"}),
 }
 
@@ -167,6 +167,21 @@ def test_planted_defect_is_a_genuine_issue(tmp_path, name):
     fn(doc)
     out = tmp_path / "stage.pdf"
     doc.save(out, garbage=3)
-    r = compare(PROD, str(out), load_config())
+    cfg = load_config()
+    cfg["ignore"]["types"] = [t for t in cfg["ignore"]["types"] if t not in ("case", "punctuation", "case + punctuation")]
+    r = compare(PROD, str(out), cfg)
     got = {f["issue"] for s in r["sections"] for f in s["findings"] if f.get("genuine")}
     assert got & expect, f"{name}: expected one of {sorted(expect)}, got {sorted(got)}"
+
+
+@pytest.mark.skipif(not Path(PROD).exists(), reason="sample prod PDF not present")
+def test_section_order_is_not_reported(tmp_path):
+    """A section moved to another position is not reported at all ([ignore] types has "order differs"):
+    its content is still there, just elsewhere, so it is not treated as an issue."""
+    doc = pymupdf.open(PROD)
+    d_section_order(doc)
+    out = tmp_path / "stage.pdf"
+    doc.save(out, garbage=3)
+    r = compare(PROD, str(out), load_config())
+    order = [f for s in r["sections"] for f in s["findings"] if "order differs" in (f.get("types") or [])]
+    assert not order

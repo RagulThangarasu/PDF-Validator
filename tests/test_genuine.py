@@ -3,6 +3,7 @@ it is reported as a genuine issue (and that presentation changes are not)."""
 import pymupdf
 import pytest
 
+from conftest import all_checks
 from pdfval import compare, load_config
 
 P1 = "The display turns on when you press the power button on the remote control unit."
@@ -84,8 +85,9 @@ def base(**over):
 @pytest.fixture
 def cfg():
     c = load_config()
+    c["typography"]["enabled"] = False  # prod vs stage only: these pages don't follow the design spec
     c["sections"]["front_matter"] = False
-    return c
+    return all_checks(c)  # these tests cover the CSS / layout detectors the default reports leave out
 
 
 def genuine(result):
@@ -102,10 +104,12 @@ def test_identical_has_no_genuine_issue(tmp_path, cfg):
 
 
 def test_style_change_is_not_genuine(tmp_path, cfg):
+    cfg["genuine"]["everything"] = False  # the selective genuine report: only the listed types
     a = make(tmp_path / "a.pdf", base())
     secs = base()
     secs[3]["font"] = "tiro"  # same text in another font: CSS, not a genuine issue
     b = make(tmp_path / "b.pdf", secs)
+    cfg["style"]["compare_with_prod"] = True  # the optional prod -> stage font comparison
     r = compare(a, b, cfg)
     assert any(f["check"] == "style" for s in r["sections"] for f in s["findings"])
     assert genuine(r) == []
@@ -113,6 +117,7 @@ def test_style_change_is_not_genuine(tmp_path, cfg):
 
 def test_every_text_difference_is_genuine(tmp_path, cfg):
     """Content: extra text, each punctuation mark, the space after a word and case all count."""
+    cfg["ignore"]["types"] = [t for t in cfg["ignore"]["types"] if t not in ("case", "punctuation", "case + punctuation")]
     a = make(tmp_path / "a.pdf", base())
     secs = base()
     secs[3]["paras"] = [P2.replace("outlet before", "outlet  now before").replace("panel.", "panel;"),
@@ -150,13 +155,17 @@ def test_content_in_wrong_section(tmp_path, cfg):
     assert hits and hits[0][0] == "Overview" and "Maintenance" in hits[0][1]["message"]
 
 
-def test_link_to_wrong_section(tmp_path, cfg):
+def test_a_link_landing_in_another_section_is_not_reported(tmp_path, cfg):
+    """Where a WORKING link lands is left out of the validation ([ignore] types "link to wrong
+    section"): the PDF and the site number and split their pages differently, so this fired on
+    documents whose links all work. A link that does not work is still reported (test above)."""
     a = make(tmp_path / "a.pdf", base())
     secs = base()
     secs[0]["link"] = "Maintenance"
     r = compare(a, make(tmp_path / "b.pdf", secs), cfg)
-    hits = [f for _, f in genuine(r) if f["issue"] == "Link to wrong section"]
-    assert hits and "Setup" in hits[0]["message"] and "Maintenance" in hits[0]["message"]
+    assert not [f for _, f in genuine(r) if f["issue"] == "Link to wrong section"]
+    assert not [f for s in r["sections"] for f in s["findings"]
+                if "link to wrong section" in (f.get("types") or [])]
 
 
 def test_broken_image(tmp_path, cfg):
@@ -217,6 +226,39 @@ def test_different_image_at_same_spot(tmp_path, cfg):
     r = compare(a, make(tmp_path / "b.pdf", secs), cfg)
     assert "Different image" in issues(r)
     assert "Image missing" not in issues(r)
+
+
+def test_mirror_scores_favour_the_flipped_match():
+    """A simple diagram's hash/pixel correlation can tolerate a left-right flip (same ink mass), so
+    assets.py checks the flipped candidate too: it must score clearly better than the direct match
+    when a picture really is mirrored (the PD08U "Rear Ceiling" diagram case)."""
+    from pdfval.checks import assets as am
+    from pdfval.model import Image
+
+    def gradient(flip: bool) -> bytes:
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 90, 60), False)
+        pix.clear_with(255)
+        x0 = 60 if flip else 10
+        for i, x in enumerate(range(x0, x0 + 20)):
+            for y in range(15, 45):
+                v = 255 - ((19 - i if flip else i) * 10)
+                pix.set_pixel(x, y, (v, v, v))
+        return pix.tobytes("png")
+
+    a_doc, b_doc = make(_tmp("a.pdf"), [{"title": "Overview", "paras": [P1], "image": gradient(False)}]), \
+        make(_tmp("b.pdf"), [{"title": "Overview", "paras": [P1], "image": gradient(True)}])
+    from pdfval import extract, load_config
+    cfg = load_config()
+    A, B = extract.load(a_doc, "baseline", cfg), extract.load(b_doc, "candidate", cfg)
+    x, y = next(im for im in A.images if im.page == 0), next(im for im in B.images if im.page == 0)
+    direct, flip_h, flip_v = am._mirror_scores(A, x, B, y)
+    assert flip_h > direct and flip_h > 0.9
+
+
+def _tmp(name: str):
+    import tempfile
+    from pathlib import Path
+    return Path(tempfile.mkdtemp()) / name
 
 
 def test_image_duplicated_into_other_section(tmp_path, cfg):
@@ -280,3 +322,54 @@ def test_missing_section_marker_is_where_the_section_belongs(tmp_path, cfg):
     assert any(f["issue"] == "Section missing" for f in hits)
     for f in hits:
         assert f["candidate_at"]["page"] == maint and f["candidate_at"]["bbox"][1] < 120, f["message"]
+
+
+# duplicates judged by the content: the heading appears once, its points twice
+STEPS = ["Press the menu key to open the settings menu on the screen.",
+         "Use the arrow keys to select the item you want to change.",
+         "Press the OK key to confirm the new value of the item.",
+         "Press the back key to close the menu and save the settings."]
+
+
+def _with_steps(extra=None):
+    def add(secs):
+        secs[1]["paras"] = secs[1]["paras"] + ["• " + x for x in STEPS] + (extra or [])
+        return secs
+    return add
+
+
+def _dups(r, kind="Content duplicated"):
+    return [f for _, f in genuine(r) if f["issue"] == kind]
+
+
+def test_points_repeated_under_one_heading_are_duplicated_content(tmp_path, cfg):
+    a = make(tmp_path / "a.pdf", base(s=_with_steps()))
+    r = compare(a, make(tmp_path / "b.pdf", base(s=_with_steps(["• " + STEPS[1], "• " + STEPS[2]]))), cfg)
+    (f,) = _dups(r)
+    assert "2 times but once in prod" in f["message"] and "same section" in f["message"]
+    assert "Extra content" not in issues(r)
+
+
+def test_repeated_point_with_new_text_is_both(tmp_path, cfg):
+    new = "Restart the display to apply the new picture settings."
+    a = make(tmp_path / "a.pdf", base(s=_with_steps()))
+    r = compare(a, make(tmp_path / "b.pdf", base(s=_with_steps(["• " + STEPS[1], "• " + new]))), cfg)
+    (f,) = _dups(r)
+    assert "Use the arrow keys" in f["message"] and "extra text" in f["types"]
+    assert new not in f["detail"]["duplicated_text"]
+
+
+def test_new_text_only_is_not_a_duplicate(tmp_path, cfg):
+    a = make(tmp_path / "a.pdf", base(s=_with_steps()))
+    r = compare(a, make(tmp_path / "b.pdf", base(s=_with_steps(["• Restart the display to apply the new settings."]))), cfg)
+    assert not _dups(r)
+
+
+def test_section_of_repeated_content_under_a_new_heading_is_a_duplicate_section(tmp_path, cfg):
+    a = make(tmp_path / "a.pdf", base(s=_with_steps()))
+    secs = base(s=_with_steps())
+    secs.insert(2, {"title": "Quick menu", "paras": ["• " + x for x in STEPS]})
+    r = compare(a, make(tmp_path / "b.pdf", secs), cfg)
+    (f,) = _dups(r, "Section duplicated")
+    assert "Quick menu" in f["message"] and f["critical"]
+    assert not _dups(r)  # its text is that duplicate section, not reported again

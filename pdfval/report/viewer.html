@@ -26,7 +26,13 @@
   .chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 3px 10px; cursor: pointer; font: inherit; display: inline-flex; align-items: center; gap: 6px; }
   .chip[aria-pressed="false"] { opacity: .45; }
   .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
-  main { display: grid; grid-template-columns: 290px minmax(0, 1fr) minmax(0, 1fr) 360px; min-height: 0; }
+  /* the sections list (left) and the findings panel (right) are closed by default: the two PDFs get
+     the whole width; the header buttons (or [ and ]) open them */
+  main { --lw: 0px; --rw: 0px; display: grid; grid-template-columns: var(--lw) minmax(0, 1fr) minmax(0, 1fr) var(--rw); min-height: 0; }
+  body.left-open main { --lw: 290px; } body.right-open main { --rw: 360px; }
+  main > aside, main > #side { overflow: hidden; }
+  body:not(.left-open) main > aside, body:not(.right-open) main > #side { visibility: hidden; border: 0; }
+  .chip.panel[aria-pressed="true"] { background: var(--accent, #0f766e); color: #fff; border-color: transparent; }
   aside, section.pane-wrap, #side { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--panel); }
   .toolbar { padding: 8px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 6px; align-items: center; }
   .toolbar input { flex: 1; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
@@ -40,10 +46,16 @@
   .sec .n { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 11px; text-align: right; }
   .lvl2 .t { padding-left: 10px; } .lvl3 .t { padding-left: 20px; } .lvl4 .t { padding-left: 30px; }
   .st-fail { background: var(--fail); } .st-warn { background: var(--warn); } .st-pass { background: var(--pass); }
-  .pane-head { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+  .pane-head { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; align-items: center; }
   .pane-head span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pane-head .cur { color: var(--accent); font-weight: 600; flex: 1; text-align: center; }
   .pane-wrap { position: relative; }
+  .zoomctl { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+  .zoomctl button { border: 1px solid var(--line); background: var(--panel); border-radius: 4px; width: 20px; height: 20px;
+    line-height: 1; cursor: pointer; font: inherit; color: var(--ink); padding: 0; }
+  .zoomctl button:hover { background: #eef0f3; }
+  .zoomctl .pct { min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; color: var(--ink) !important; cursor: pointer; }
+  .zoomctl .pct:hover { text-decoration: underline; }
   .guide { position: absolute; left: 0; width: 10px; height: 0; border-top: 7px solid transparent; border-bottom: 7px solid transparent;
            border-left: 9px solid var(--accent); opacity: .55; pointer-events: none; transform: translateY(-7px); z-index: 4; display: none; }
   body.synced .guide { display: block; }
@@ -63,7 +75,27 @@
   .crit { background: #b42318; color: #fff; border-radius: 999px; font-size: 9px; font-weight: 700; padding: 0 6px; text-transform: uppercase; }
   .hl.structure { border-color: var(--c-structure); background: rgb(37 99 235 / .10); }
   .hl.at { border-width: 0; border-top: 3px dashed; background: none; height: 0 !important; }
+  /* Dense non-Latin scripts (CJK, Thai, Arabic, ...): what buries the text is the outline, not the tint -
+     a 1.5px border per line cuts straight through glyphs that fill the line's height. These pages keep a
+     background wash and lose the border: the marked words read like text under a highlighter pen.
+     Applied per page (.hl.nl), because a manual carries the same notice in a dozen languages: its English
+     pages still get boxes. (.at markers are left alone - they are a thin line, not a box.) */
+  .pane.non-latin .hl:not(.at), .hl.nl:not(.at) { border-width: 0 !important; border-radius: 2px; }
+  .pane.non-latin .hl.content:not(.at), .hl.nl.content:not(.at) { background: rgb(225 29 72 / .22); }
+  .pane.non-latin .hl.style:not(.at), .hl.nl.style:not(.at) { background: rgb(124 58 237 / .20); }
+  .pane.non-latin .hl.layout:not(.at), .hl.nl.layout:not(.at) { background: rgb(234 88 12 / .20); }
+  .pane.non-latin .hl.assets:not(.at), .hl.nl.assets:not(.at) { background: rgb(13 148 136 / .18); }
+  .pane.non-latin .hl.tables:not(.at), .hl.nl.tables:not(.at) { background: rgb(2 132 199 / .20); }
+  .pane.non-latin .hl.integrity:not(.at), .hl.nl.integrity:not(.at) { background: rgb(185 28 28 / .20); }
+  .pane.non-latin .hl.structure:not(.at), .hl.nl.structure:not(.at) { background: rgb(37 99 235 / .20); }
   .hl.focus { outline: 3px solid #facc15; outline-offset: 2px; animation: pulse 1s ease 2; z-index: 3; }
+  /* the issue's description written beside its box, on both PDFs (same number on both sides) */
+  .note { position: absolute; z-index: 4; max-width: 340px; font: 10.5px/1.35 system-ui, sans-serif; color: #111;
+          background: rgb(255 255 255 / .96); border: 1px solid #d0d4da; border-left: 3px solid var(--nc, #e11d48);
+          border-radius: 3px; padding: 3px 6px; white-space: pre-line; cursor: pointer; box-shadow: 0 1px 3px rgb(0 0 0 / .15); }
+  .note b { color: var(--nc, #e11d48); }
+  .note.focus { outline: 2px solid #facc15; z-index: 5; }
+  body.notes-off .note { display: none; }
   @keyframes pulse { 50% { outline-color: transparent; } }
   .sec-marker { position: absolute; left: -10px; right: -10px; border-top: 2px solid var(--accent); z-index: 1; pointer-events: none; }
   .sec-marker span { position: absolute; left: 0; top: -18px; background: var(--accent); color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 3px 3px 0 0; white-space: nowrap; }
@@ -86,6 +118,12 @@
   .finding .sev { font-weight: 700; text-transform: uppercase; font-size: 10px; }
   .sev.error { color: var(--fail); } .sev.warning { color: var(--warn); } .sev.info { color: var(--info); }
   .finding .msg { word-break: break-word; }
+  .msg .fs { display: flex; gap: 8px; margin-top: 3px; font-weight: 400; }
+  .msg .fs b { flex: 0 0 44px; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding-top: 2px; }
+  .msg .fs b.fig { color: #7c3aed; }
+  .msg .fs b.stg { color: #0f766e; }
+  .msg .fs b.prd { color: #2563eb; }
+  .msg .fgap { height: 8px; border-top: 1px dashed #d0d5dd; margin-top: 8px; }
   .finding .aem { font: 11px ui-monospace, Menlo, monospace; color: var(--muted); margin-top: 3px; word-break: break-all; }
   .finding.content { border-left-color: var(--c-content); } .finding.style { border-left-color: var(--c-style); }
   .finding.layout { border-left-color: var(--c-layout); } .finding.assets { border-left-color: var(--c-assets); }
@@ -104,10 +142,14 @@
   <h1>PDF Parity Report</h1>
   <span id="result" class="badge"></span>
   <div class="stats" id="stats"></div>
+  <button class="chip panel" id="open-left" aria-pressed="false" title="Show / hide the sections list ([)">☰ Sections</button>
   <button class="chip sync" id="sync" aria-pressed="true" title="Scroll both PDFs together, aligned by matching text (s)">⇅ Sync scroll</button>
+  <button class="chip sync" id="notes" aria-pressed="true" title="Write each issue's description beside its box on both PDFs">✎ Issue notes</button>
+  <button class="chip sync" id="zoom-link" aria-pressed="false" title="Zoom both PDFs together. Off: each side keeps its own zoom level">🔗 Link zoom</button>
   <label class="chip" title="Fit width: each document's pages fill their pane. Same text size: stage is drawn so its body text is as big as prod's (never wider than the pane)">Scale
     <select id="scale" style="border:0;background:none;font:inherit"><option value="fit">Fit width</option><option value="text">Same text size</option></select></label>
   <div class="toggles" id="check-toggles"></div>
+  <button class="chip panel" id="open-right" aria-pressed="false" title="Show / hide the section findings and style map (])">Findings ☰</button>
 </header>
 <main>
   <aside>
@@ -118,10 +160,14 @@
       </select>
     </div>
     <div id="sections" role="list"></div>
-    <div class="toolbar" style="border-top:1px solid var(--line);border-bottom:0;color:var(--muted);font-size:11px"><kbd>j</kbd>/<kbd>k</kbd> next/prev section · <kbd>n</kbd> next finding · <kbd>s</kbd> sync scroll</div>
+    <div class="toolbar" style="border-top:1px solid var(--line);border-bottom:0;color:var(--muted);font-size:11px"><kbd>j</kbd>/<kbd>k</kbd> next/prev section · <kbd>n</kbd> next finding · <kbd>s</kbd> sync scroll · <kbd>[</kbd> <kbd>]</kbd> panels · <kbd>+</kbd>/<kbd>−</kbd>/<kbd>0</kbd> zoom (hover a side), <kbd>Ctrl</kbd>+scroll</div>
   </aside>
-  <section class="pane-wrap"><div class="pane-head"><b>Baseline (prod)</b><span class="cur" id="cur-a"></span><span id="name-a"></span></div><div class="pane" id="pane-a"></div><div class="guide" aria-hidden="true"></div></section>
-  <section class="pane-wrap"><div class="pane-head"><b>Candidate (stage)</b><span class="cur" id="cur-b"></span><span id="name-b"></span></div><div class="pane" id="pane-b"></div><div class="guide" aria-hidden="true"></div></section>
+  <section class="pane-wrap"><div class="pane-head"><b>Baseline (prod)</b><span class="cur" id="cur-a"></span><span id="name-a"></span>
+    <span class="zoomctl" data-pane="a" title="Zoom baseline"><button data-zoom="out">−</button><span class="pct" data-zoom="reset" title="Reset zoom">100%</span><button data-zoom="in">+</button></span></div>
+    <div class="pane" id="pane-a"></div><div class="guide" aria-hidden="true"></div></section>
+  <section class="pane-wrap"><div class="pane-head"><b>Candidate (stage)</b><span class="cur" id="cur-b"></span><span id="name-b"></span>
+    <span class="zoomctl" data-pane="b" title="Zoom candidate"><button data-zoom="out">−</button><span class="pct" data-zoom="reset" title="Reset zoom">100%</span><button data-zoom="in">+</button></span></div>
+    <div class="pane" id="pane-b"></div><div class="guide" aria-hidden="true"></div></section>
   <div id="side">
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected="true" data-tab="findings">Section findings</button>
@@ -140,8 +186,17 @@ const CHECKS = ['structure', 'content', 'tables', 'assets', 'integrity', 'style'
 const CATS = [['content', 'Content'], ['images', 'Images'], ['tables', 'Tables'], ['toc', 'TOC'], ['structure', 'Structure'],
               ['links', 'Links & rendering'], ['css', 'CSS / layout']];
 // content differences: the quoted prod / stage words in red
-const msgHtml = f => f.check !== 'content' ? esc(f.message)
-  : esc(f.message).replace(/“([^”]*)”/g, '“<b style="color:var(--c-content)">$1</b>”');
+// a design-spec issue ("…\nFigma: …\nStage: …"): its headline, then a Figma row and a Stage row
+const msgHtml = f => {
+  const m = f.message || '';
+  if (!m.includes('\n')) return f.check !== 'content' ? esc(m)
+    : esc(m).replace(/“([^”]*)”/g, '“<b style="color:var(--c-content)">$1</b>”');
+  return m.split('\n\n').map(block => block.split('\n').map(ln => {
+    const lab = /^(Figma|Prod|Stage): /.exec(ln);
+    return lab ? `<div class="fs"><b class="${lab[1] === 'Figma' ? 'fig' : lab[1] === 'Prod' ? 'prd' : 'stg'}">${lab[1]}</b><span>${esc(ln.slice(lab[0].length))}</span></div>`
+      : `<div>${esc(ln)}</div>`;
+  }).join('')).join('<div class="fgap"></div>');
+};
 const CAT_COLOR = { toc: '#9333ea', content: '#dc2626', images: '#0d9488', tables: '#0284c7', structure: '#2563eb', links: '#b91c1c', css: '#7c3aed' };
 const byId = Object.fromEntries(DATA.sections.map(s => [s.id, s]));
 const state = { status: 'all', q: '', cats: new Set(CATS.map(c => c[0])), current: null, finding: -1, tab: 'findings' };
@@ -150,7 +205,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs
 class Pane {
   // range: [first, last] 0-based pages to show (a web page covers one chapter of the PDF)
   // textScale(pdfPage viewport) -> scale: draw at a given text size instead of fitting the width
-  constructor(el, url, range = null) { this.el = el; this.url = url; this.range = range; this.pages = []; this.textScale = null; }
+  constructor(el, url, range = null, nonLatin = null) {
+    this.el = el; this.url = url; this.range = range; this.pages = []; this.textScale = null; this.zoom = 1;
+    this.nonLatin = new Set(nonLatin || []);   // 0-based pages whose text is a dense non-Latin script
+  }
   async load() {
     this.pdf = this.pdf || await pdfjsLib.getDocument({ url: this.url }).promise;
     this.el.querySelectorAll('.page').forEach(n => n.remove());  // re-layout (scale changed)
@@ -163,7 +221,7 @@ class Pane {
       if (i < first || i > last) { this.pages.push(null); continue; }
       const p = await this.pdf.getPage(i + 1);
       const vp = p.getViewport({ scale: 1 });
-      const scale = this.textScale ? this.textScale(vp) : width / vp.width;
+      const scale = (this.textScale ? this.textScale(vp) : width / vp.width) * this.zoom;
       const div = document.createElement('div');
       div.className = 'page'; div.dataset.index = i;
       div.style.width = vp.width * scale + 'px'; div.style.height = vp.height * scale + 'px';
@@ -195,15 +253,27 @@ class Pane {
     d.innerHTML = `<span>${esc(label)}</span>`;
     pg.div.appendChild(d);
   }
-  clear() { this.el.querySelectorAll('.hl,.sec-marker,.sec-end').forEach(n => n.remove()); }
-  box(loc, cls, fi, title) {
+  clear() { this.el.querySelectorAll('.sec-marker,.sec-end').forEach(n => n.remove()); }
+  clearBoxes() { this.el.querySelectorAll('.hl,.note').forEach(n => n.remove()); }
+  box(loc, cls, fi, title, sid, note) {
     const pg = this.pages[loc.page]; if (!pg) return;
     const s = pg.scale, b = loc.bbox, pad = 2, d = document.createElement('div');
-    d.className = 'hl ' + cls; d.dataset.f = fi; d.title = title;
+    d.className = 'hl ' + cls + (this.nonLatin.has(loc.page) ? ' nl' : ''); d.dataset.f = fi; d.dataset.s = sid; d.title = title;
     Object.assign(d.style, { left: b[0] * s - pad + 'px', top: b[1] * s - pad + 'px',
       width: (b[2] - b[0]) * s + 2 * pad + 'px', height: (b[3] - b[1]) * s + 2 * pad + 'px' });
-    d.onclick = () => focusFinding(fi);
+    const open = () => openFinding(sid, fi);
+    d.onclick = open;
     pg.div.appendChild(d);
+    if (note) {  // the description, under the box (above it when the box is near the page bottom)
+      const n = document.createElement('div');
+      n.className = 'note'; n.dataset.f = fi; n.dataset.s = sid; n.innerHTML = note.html;
+      n.style.setProperty('--nc', note.color);
+      const below = b[3] * s + 4, room = pg.div.clientHeight - below;
+      Object.assign(n.style, { left: Math.max(0, Math.min(b[0] * s, pg.div.clientWidth - 340)) + 'px' },
+                    room > 60 ? { top: below + 'px' } : { bottom: pg.div.clientHeight - b[1] * s + 4 + 'px' });
+      n.onclick = open;
+      pg.div.appendChild(n);
+    }
   }
   marker(pos, label, cls = 'sec-marker') {
     const pg = this.pages[pos.page]; if (!pg) return null;
@@ -232,8 +302,11 @@ class Pane {
 }
 
 const SCOPE = DATA.meta.baseline.scope;  // web page run: the chapter of the PDF the page covers
-const A = new Pane($('#pane-a'), 'baseline.pdf', SCOPE ? SCOPE.pages : null);
-const B = new Pane($('#pane-b'), 'candidate.pdf');
+const A = new Pane($('#pane-a'), 'baseline.pdf', SCOPE ? SCOPE.pages : null, DATA.meta.baseline.non_latin_pages);
+const B = new Pane($('#pane-b'), 'candidate.pdf', null, DATA.meta.candidate.non_latin_pages);
+// dense non-Latin scripts (CJK, Thai, Arabic, ...): bordered boxes get cramped - underline instead
+A.el.classList.toggle('non-latin', !!DATA.meta.baseline.non_latin_script);
+B.el.classList.toggle('non-latin', !!DATA.meta.candidate.non_latin_script);
 
 // ---- synchronised scrolling ------------------------------------------------
 // DATA.sync = [[prod page, y, stage page, y], ...]: line starts whose text matched
@@ -344,10 +417,70 @@ async function layout() {
 $('#scale').onchange = async e => {
   SCALE_MODE = e.target.value;
   try { localStorage.setItem('pdfval.scale', SCALE_MODE); } catch (err) { /* storage blocked */ }
-  await layout();
+  await layout(); drawAll();
   buildSync();
   if (state.current) await goto(state.current.id);
 };
+
+// ---- per-pane zoom: baseline and candidate zoom independently by default; "Link zoom" keeps
+// both at the same level (whichever side is changed, the other follows) --------------------
+const ZOOM_MIN = 0.25, ZOOM_MAX = 4, ZOOM_STEP = 1.2;
+let ZOOM_LINKED = false, LAST_PANE = null;
+const zoomPct = pane => Math.round(pane.zoom * 100);
+function updateZoomUI() {
+  document.querySelectorAll('.zoomctl').forEach(el => {
+    el.querySelector('.pct').textContent = zoomPct(el.dataset.pane === 'a' ? A : B) + '%';
+  });
+}
+async function redrawMarkers() {
+  if (SCOPE) { A.shade(SCOPE.start, true, 'Not part of this web page'); A.shade(SCOPE.end, false, 'Not part of this web page'); }
+  drawAll();
+  if (state.current) {
+    const s = state.current;
+    A.clear(); B.clear();
+    A.marker(s.baseline.start, s.title); B.marker(s.candidate.start, s.candidate_title);
+    A.marker(s.baseline.end, '', 'sec-end'); B.marker(s.candidate.end, '', 'sec-end');
+  }
+}
+async function setZoom(pane, z, { fromLink = false } = {}) {
+  z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+  const panes = ZOOM_LINKED && !fromLink ? [A, B] : [pane];
+  for (const p of panes) {
+    if (Math.abs(p.zoom - z) < 0.001) continue;
+    // the page under the focus line stays under it (a reader zooming in should not lose their place)
+    const frac = p.el.scrollHeight > p.el.clientHeight ? p.el.scrollTop / (p.el.scrollHeight - p.el.clientHeight) : 0;
+    p.zoom = z;
+    SYNC.paused++;
+    await p.load();
+    p.el.scrollTop = frac * (p.el.scrollHeight - p.el.clientHeight);
+    SYNC.paused--;
+  }
+  await redrawMarkers();
+  buildSync();
+  updateZoomUI();
+}
+document.querySelectorAll('.zoomctl').forEach(el => {
+  const pane = el.dataset.pane === 'a' ? A : B;
+  el.onclick = e => {
+    const act = e.target.closest('[data-zoom]')?.dataset.zoom; if (!act) return;
+    if (act === 'in') setZoom(pane, pane.zoom * ZOOM_STEP);
+    else if (act === 'out') setZoom(pane, pane.zoom / ZOOM_STEP);
+    else if (act === 'reset') setZoom(pane, 1);
+  };
+});
+$('#zoom-link').onclick = async () => {
+  ZOOM_LINKED = !ZOOM_LINKED;
+  $('#zoom-link').setAttribute('aria-pressed', String(ZOOM_LINKED));
+  if (ZOOM_LINKED && Math.abs(A.zoom - B.zoom) > 0.001) await setZoom(B, A.zoom, { fromLink: true });
+};
+[A, B].forEach(p => {
+  p.el.addEventListener('mouseenter', () => LAST_PANE = p);
+  p.el.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey) return;  // plain scroll still scrolls the pane as usual
+    e.preventDefault();
+    setZoom(p, p.zoom * (e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP));
+  }, { passive: false });
+});
 
 function header() {
   const s = DATA.summary;
@@ -362,6 +495,7 @@ function header() {
     const c = b.dataset.check, on = !state.cats.has(c);
     on ? state.cats.add(c) : state.cats.delete(c);
     b.setAttribute('aria-pressed', on);
+    drawAll();
     if (state.current) goto(state.current.id, { keepScroll: true });
   };
   $('#name-a').textContent = DATA.meta.baseline.path.split('/').pop();
@@ -397,7 +531,7 @@ function renderSide() {
   if (!s) { body.innerHTML = '<div class="empty">Select a section.</div>'; return; }
   const fs = s.findings.map((f, i) => [f, i]).filter(([f]) => state.cats.has(f.category));
   body.innerHTML = `<div class="sechead"><h2>${esc(s.title)}</h2>
-    <div class="meta">Baseline p.${s.baseline.start.page + 1}–${s.baseline.end.page + 1} · Candidate p.${s.candidate.start.page + 1}–${s.candidate.end.page + 1} · content match <b>${s.content.match_pct.toFixed(2)}%</b> (${s.content.status}) · ${s.content.missing_words} missing / ${s.content.extra_words} extra words · CSS issues ${s.css.issues}${s.critical ? ` · <span class="crit">${s.critical} critical</span>` : ''}</div></div>
+    <div class="meta">Baseline p.${s.baseline.start.page + 1}–${s.baseline.end.page + 1} · Candidate p.${s.candidate.start.page + 1}–${s.candidate.end.page + 1} · score <b>${s.content.match_pct.toFixed(2)}%</b> (${s.content.issues ?? 0} issues) · ${s.content.missing_words} missing / ${s.content.extra_words} extra words${s.critical ? ` · <span class="crit">${s.critical} critical</span>` : ''}</div></div>
     <div class="checks" style="grid-template-columns:repeat(7,1fr)">${CATS.map(([c, l]) => `<div style="border-top:3px solid ${CAT_COLOR[c]}"><b>${s.categories?.[c] ?? 0}</b>${l}</div>`).join('')}</div>` +
     (fs.map(([f, i]) => {
       const pa = f.baseline[0] ? 'p.' + (f.baseline[0].page + 1) : '—', pb = f.candidate[0] ? 'p.' + (f.candidate[0].page + 1) : '—';
@@ -416,14 +550,7 @@ async function goto(id, opts = {}) {
   $(`.sec[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
   $('#cur-a').textContent = '§ ' + s.title;
   $('#cur-b').textContent = '§ ' + s.candidate_title;
-  A.clear(); B.clear();
-  s.findings.forEach((f, i) => {
-    if (!state.cats.has(f.category)) return;
-    f.baseline.forEach(l => A.box(l, f.check, i, f.message));
-    f.candidate.forEach(l => B.box(l, f.check, i, f.message));
-    if (!f.baseline.length && f.baseline_at) A.box(f.baseline_at, f.check + ' at', i, 'Not in baseline — aligned position');
-    if (!f.candidate.length && f.candidate_at) B.box(f.candidate_at, f.check + ' at', i, 'Not in candidate — aligned position');
-  });
+  A.clear(); B.clear();  // section markers; the issue boxes of every section stay drawn (drawAll)
   const ma = A.marker(s.baseline.start, s.title), mb = B.marker(s.candidate.start, s.candidate_title);
   A.marker(s.baseline.end, '', 'sec-end'); B.marker(s.candidate.end, '', 'sec-end');
   if (!opts.keepScroll)
@@ -432,12 +559,43 @@ async function goto(id, opts = {}) {
   return { id, baselineVisible: A.visible(ma), candidateVisible: B.visible(mb), status: s.status, findings: s.findings.length };
 }
 
+// every issue of every section on both PDFs, with its description beside the box: scrolling page by page
+// shows the same issues on both sides, whichever section is selected
+const NOTE_COLOR = { content: '#e11d48', style: '#7c3aed', layout: '#ea580c', assets: '#0d9488', tables: '#0284c7',
+                     integrity: '#b91c1c', structure: '#2563eb', toc: '#9333ea' };
+function drawAll() {
+  A.clearBoxes(); B.clearBoxes();
+  for (const s of DATA.sections) s.findings.forEach((f, i) => {
+    if (!state.cats.has(f.category)) return;
+    const num = f.id || `${s.id}-${i + 1}`;
+    const note = { color: NOTE_COLOR[f.check] || '#e11d48',
+                   html: `<b>${esc(num)} · ${esc((f.types || [f.check]).join(', '))}</b>\n${esc(f.message)}` };
+    f.baseline.forEach((l, k) => A.box(l, f.check, i, f.message, s.id, k === 0 ? note : null));
+    f.candidate.forEach((l, k) => B.box(l, f.check, i, f.message, s.id, k === 0 ? note : null));
+    if (!f.baseline.length && f.baseline_at) A.box(f.baseline_at, f.check + ' at', i, 'Not in baseline — aligned position', s.id,
+                                                  { ...note, html: note.html + '\n(not in prod – where it would be)' });
+    if (!f.candidate.length && f.candidate_at) B.box(f.candidate_at, f.check + ' at', i, 'Not in candidate — aligned position', s.id,
+                                                    { ...note, html: note.html + '\n(not in stage – where it would be)' });
+  });
+}
+
+async function openFinding(sid, i) {
+  if (!state.current || state.current.id !== sid) await goto(sid, { keepScroll: true });
+  return focusFinding(i);
+}
+
+$('#notes').onclick = () => {
+  const on = document.body.classList.toggle('notes-off');
+  $('#notes').setAttribute('aria-pressed', !on);
+};
+
 async function focusFinding(i) {
   const s = state.current, f = s && s.findings[i]; if (!f) return;
   state.finding = i; renderSide();
   $(`.finding[data-f="${i}"]`)?.scrollIntoView({ block: 'nearest' });
-  document.querySelectorAll('.hl.focus').forEach(n => n.classList.remove('focus'));
-  document.querySelectorAll(`.hl[data-f="${i}"]`).forEach(n => n.classList.add('focus'));
+  document.querySelectorAll('.hl.focus,.note.focus').forEach(n => n.classList.remove('focus'));
+  document.querySelectorAll(`.hl[data-s="${CSS.escape(s.id)}"][data-f="${i}"],.note[data-s="${CSS.escape(s.id)}"][data-f="${i}"]`)
+    .forEach(n => n.classList.add('focus'));
   const la = f.baseline[0] || f.baseline_at, lb = f.candidate[0] || f.candidate_at;
   await Promise.all([
     la ? A.scrollTo(la.page, la.bbox[1], true) : A.scrollTo(s.baseline.start.page, s.baseline.start.y, true),
@@ -460,8 +618,29 @@ document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-selected', x === b));
   renderSide();
 });
+// ---- side panels: closed by default; opening one narrows the PDF panes, so the pages are re-fitted
+let PANEL_T = null;
+function togglePanel(side, open) {
+  const cls = side === 'left' ? 'left-open' : 'right-open';
+  open = open ?? !document.body.classList.contains(cls);
+  document.body.classList.toggle(cls, open);
+  $('#open-' + side).setAttribute('aria-pressed', String(open));
+  clearTimeout(PANEL_T);
+  PANEL_T = setTimeout(async () => {
+    if (!window.pdfval.ready) return;
+    const f = state.finding;
+    await layout(); drawAll();
+    buildSync();
+    if (state.current) { await goto(state.current.id); if (f >= 0) await focusFinding(f); }
+  }, 120);
+}
+$('#open-left').onclick = () => togglePanel('left');
+$('#open-right').onclick = () => togglePanel('right');
+
 document.addEventListener('keydown', e => {
   if (e.target.matches('input,select')) return;
+  if (e.key === '[') togglePanel('left');
+  if (e.key === ']') togglePanel('right');
   if (e.key === 's') setSync(!SYNC.on);
   if (e.key === 'j') step(1);
   if (e.key === 'k') step(-1);
@@ -469,6 +648,10 @@ document.addEventListener('keydown', e => {
     const idx = state.current.findings.map((f, i) => i).filter(i => state.cats.has(state.current.findings[i].category));
     if (idx.length) focusFinding(idx[(idx.indexOf(state.finding) + 1) % idx.length]);
   }
+  // + / - zoom the pane the mouse is over (baseline by default); 0 resets it
+  if (e.key === '+' || e.key === '=') setZoom(LAST_PANE || A, (LAST_PANE || A).zoom * ZOOM_STEP);
+  if (e.key === '-') setZoom(LAST_PANE || A, (LAST_PANE || A).zoom / ZOOM_STEP);
+  if (e.key === '0') setZoom(LAST_PANE || A, 1);
 });
 
 // Public API used by the Playwright walker (e2e/walk_sections.py)
@@ -476,11 +659,11 @@ window.pdfval = { ready: false, data: DATA, sections: () => DATA.sections.map(s 
                   sync: () => ({ on: SYNC.on, points: SYNC.xa.length }), panes: { A, B } };
 
 (async () => {
-  header(); renderList(); renderSide();
+  header(); renderList(); renderSide(); updateZoomUI();
   try {
     try { SCALE_MODE = localStorage.getItem('pdfval.scale') || 'fit'; } catch (e) { /* storage blocked */ }
     $('#scale').value = SCALE_MODE;
-    await layout();
+    await layout(); drawAll();
   } catch (err) {
     $('#loading').innerHTML = `Could not load PDFs (${esc(err.message)}).<br>Open this report through <code>python -m pdfval serve &lt;report-dir&gt;</code>, not file://`;
     return;

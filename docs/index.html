@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Image to high-density JPG</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--ink:#1f2a44;--mut:#5b6472;--line:#d9dce1;--acc:#0e7c7b;--bad:#c0392b;--ok:#1e8449;--bg:#f4f6f8}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:1000px;margin:0 auto;padding:28px 20px 60px}h1{font-size:22px;margin:0 0 4px}p.sub{margin:0 0 18px;color:var(--mut)}
+#drop{border:2px dashed #9aa5b5;border-radius:14px;background:#fff;padding:38px 20px;text-align:center;cursor:pointer;transition:.15s}
+#drop.over{border-color:var(--acc);background:#e8f5f4}#drop b{font-size:17px}#drop small{display:block;margin-top:6px;color:var(--mut)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px}
+label{display:block;font-weight:600;font-size:12px;color:var(--mut);margin-bottom:4px}select,input[type=number]{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+input[type=range]{width:100%}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+button{padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;font:inherit;cursor:pointer}button.p{background:var(--ink);color:#fff;border-color:var(--ink)}button:disabled{opacity:.45;cursor:default}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}th{background:var(--ink);color:#fff;font-size:12px}
+td img{max-width:110px;max-height:80px;border:1px solid var(--line);display:block;margin-bottom:4px}
+.ok{color:var(--ok);font-weight:600}.err{color:var(--bad);font-weight:600}.note{color:var(--mut);font-size:12px}
+.priv{background:#e8f5f4;border:1px solid #b7dcd9;border-radius:10px;padding:9px 12px;margin-bottom:14px;color:#0b5857}
+</style></head><body><main>
+<h1>Image to high-density JPG</h1>
+<p class="sub">TIFF, TIF, AI (PDF-compatible) and PDF, PNG, BMP, GIF, WEBP, JPG in; sharp JPG out. Drop one file or many.</p>
+<div class="priv"><b>Private:</b> everything runs inside your browser. Your files are never uploaded.</div>
+<div id="drop"><b>Drag and drop images here</b><small>or click to choose several files at once</small>
+<input id="pick" type="file" multiple hidden accept=".tif,.tiff,.ps,.eps,.ai,.pdf,.png,.bmp,.gif,.webp,.jpg,.jpeg"></div>
+<div class="opts">
+ <div><label>Output density (dpi)</label><select id="dpi"><option>150</option><option selected>300</option><option>600</option><option>1200</option><option value="custom">Custom...</option></select>
+  <input id="dpic" type="number" min="1" max="4800" value="300" style="display:none;margin-top:6px"></div>
+ <div><label>JPG quality: <span id="qv">95</span></label><input id="q" type="range" min="60" max="100" value="95"></div>
+ <div><label>TIFF / PNG / JPG input</label><select id="mode"><option value="resample" selected>Resample up to the density</option><option value="keep">Keep pixels, set density tag only</option></select></div>
+ <div><label>File has no density stored</label><select id="assume"><option value="0" selected>Keep its pixels</option><option value="72">Assume 72 dpi (enlarge)</option><option value="96">Assume 96 dpi (enlarge)</option></select></div>
+ <div><label>Multi-page files</label><select id="pages"><option value="first" selected>First page only</option><option value="all">Every page (one JPG each)</option></select></div>
+</div>
+<div class="row"><button class="p" id="go" disabled>Convert</button><button id="clr">Clear list</button><button id="zip" disabled>Download all (ZIP)</button></div>
+<table><thead><tr><th>File</th><th>Status</th><th>Output</th></tr></thead><tbody id="rows"><tr><td colspan="3" class="note">No files yet.</td></tr></tbody></table>
+<p class="note">AI, PDF are drawn straight at the chosen density, so extra pixels are real detail. Raster files (TIFF...) are enlarged with high-quality resampling, only when their stored density is lower than the target. Very large results are limited by your browser's canvas size (about 16,000 px per side). PS / EPS cannot run in a web page: use the local version in the <a href="https://github.com/RagulThangarasu/PDF-Validator/tree/feature/report-fixes-and-checks/image_converter">image_converter</a> folder.</p>
+</main>
+<script src="vendor/pako.min.js"></script><script src="vendor/UTIF.js"></script>
+<script type="module">
+import * as pdfjs from './vendor/pdf.min.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc='./vendor/pdf.worker.min.mjs';
+const $=id=>document.getElementById(id), esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const MAX_SIDE=16000, MAX_PIX=190e6;
+let queue=[], outputs=[];
+const ext=n=>(n.match(/\.([^.]+)$/)||[])[1]?.toLowerCase()||'';
+const SUPPORTED=['tif','tiff','ai','pdf','png','bmp','gif','webp','jpg','jpeg','ps','eps'];
+const dpiSel=()=>$('dpi').value=='custom'?(+$('dpic').value||300):+$('dpi').value;
+$('dpi').onchange=()=>{$('dpic').style.display=$('dpi').value=='custom'?'block':'none'};
+$('q').oninput=()=>$('qv').textContent=$('q').value;
+
+function fit(w,h){const k=Math.min(1,MAX_SIDE/Math.max(w,h),Math.sqrt(MAX_PIX/(w*h)));return k}
+function canvasOf(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+
+// ---- decoders: each returns [{canvas, srcDpi}] (srcDpi = null when the file has none)
+async function decodeTiff(buf,all){
+  const ifds=UTIF.decode(buf).filter(i=>!(i.t254&&(i.t254[0]&1)));   // skip thumbnails
+  if(!ifds.length)throw new Error('No image found in this TIFF.');
+  const take=all?ifds:[ifds[0]], out=[];
+  for(const ifd of take){
+    UTIF.decodeImage(buf,ifd);
+    const rgba=UTIF.toRGBA8(ifd), w=ifd.width, h=ifd.height;
+    const src=canvasOf(w,h); src.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer,rgba.byteOffset,rgba.length),w,h),0,0);
+    const c=canvasOf(w,h),x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,w,h); x.drawImage(src,0,0);
+    let d=ifd.t282?+ifd.t282[0]:null; if(d&&ifd.t296&&ifd.t296[0]==3)d*=2.54; if(!(d>1))d=null;
+    out.push({canvas:c,srcDpi:d});
+  }
+  return out;
+}
+function pngDpi(b){const v=new DataView(b);for(let o=8;o+12<=b.byteLength;){const len=v.getUint32(o),t=String.fromCharCode(...new Uint8Array(b,o+4,4));
+  if(t==='pHYs'&&v.getUint8(o+16)===1)return v.getUint32(o+8)*0.0254;if(t==='IDAT')break;o+=12+len}return null}
+function jpgDpi(b){const v=new DataView(b);if(v.getUint16(0)!==0xFFD8||b.byteLength<18)return null;
+  if(v.getUint16(2)===0xFFE0&&v.getUint32(6)===0x4A464946){const u=v.getUint8(13),x=v.getUint16(14);if(u===1&&x>1)return x;if(u===2&&x>1)return x*2.54}return null}
+async function decodeBitmap(file,buf){
+  const bmp=await createImageBitmap(new Blob([buf],{type:file.type}));
+  const c=canvasOf(bmp.width,bmp.height),x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height); x.drawImage(bmp,0,0);
+  const e=ext(file.name); let d=null; try{d=e==='png'?pngDpi(buf):(e==='jpg'||e==='jpeg')?jpgDpi(buf):null}catch(_){}
+  return [{canvas:c,srcDpi:d}];
+}
+async function decodePdf(buf,dpi,all){
+  let doc; try{doc=await pdfjs.getDocument({data:new Uint8Array(buf)}).promise}
+  catch(e){throw new Error('Not PDF-compatible. For an AI file, re-save it in Illustrator with "Create PDF Compatible File".')}
+  const out=[], n=all?doc.numPages:1;
+  for(let i=1;i<=n;i++){
+    const pg=await doc.getPage(i), base=pg.getViewport({scale:1}), z=dpi/72;
+    const k=fit(base.width*z,base.height*z), vp=pg.getViewport({scale:z*k});
+    const c=canvasOf(Math.round(vp.width),Math.round(vp.height)), x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height);
+    await pg.render({canvasContext:x,viewport:vp}).promise;
+    out.push({canvas:c,srcDpi:dpi*k,vector:true});
+  }
+  return out;
+}
+
+// ---- JPEG density tag (JFIF)
+function setDensity(bytes,dpi){
+  const d=Math.min(65535,Math.round(dpi));
+  if(bytes[2]===0xFF&&bytes[3]===0xE0&&bytes[6]===0x4A){bytes[13]=1;bytes[14]=d>>8;bytes[15]=d&255;bytes[16]=d>>8;bytes[17]=d&255;return bytes}
+  const app=new Uint8Array([0xFF,0xE0,0,16,0x4A,0x46,0x49,0x46,0,1,1,1,d>>8,d&255,d>>8,d&255,0,0]);
+  const o=new Uint8Array(bytes.length+app.length);o.set(bytes.subarray(0,2));o.set(app,2);o.set(bytes.subarray(2),2+app.length);return o}
+const toBlob=(c,q)=>new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(new Error('Browser could not encode this size (canvas limit).')),'image/jpeg',q));
+
+async function convert(file,opt){
+  const e=ext(file.name);
+  if(e==='ps'||e==='eps')throw new Error('PS / EPS cannot run in a web page. Use the local version (image_converter folder in the repo) with Ghostscript.');
+  const buf=await file.arrayBuffer();
+  let frames;
+  if(e==='tif'||e==='tiff')frames=await decodeTiff(buf,opt.all);
+  else if(e==='ai'||e==='pdf')frames=await decodePdf(buf,opt.dpi,opt.all);
+  else frames=await decodeBitmap(file,buf);
+  const stem=file.name.replace(/\.[^.]+$/,''), res=[];
+  for(let i=0;i<frames.length;i++){
+    let {canvas:c,srcDpi:s,vector}=frames[i], notes=[];
+    if(!vector&&opt.resample){
+      if(!s&&opt.assume){s=opt.assume;notes.push('no density stored, assumed '+s+' dpi')}
+      if(s&&opt.dpi>s*1.005){
+        let k=opt.dpi/s; const kk=fit(c.width*k,c.height*k); k*=kk;
+        const w=Math.max(1,Math.round(c.width*k)),h=Math.max(1,Math.round(c.height*k)), t=canvasOf(w,h), x=t.getContext('2d');
+        x.imageSmoothingEnabled=true; x.imageSmoothingQuality='high'; x.drawImage(c,0,0,w,h); c=t;
+        notes.push('resampled '+Math.round(s)+' to '+Math.round(opt.dpi*kk)+' dpi'+(kk<1?' (browser size limit reached)':''));
+      }else if(!s)notes.push('source density unknown: pixels kept, density tag set');
+    }
+    const blob=await toBlob(c,opt.q/100), bytes=setDensity(new Uint8Array(await blob.arrayBuffer()),opt.dpi);
+    res.push({name:(frames.length>1?stem+'_p'+(i+1):stem)+'.jpg',bytes,w:c.width,h:c.height,dpi:opt.dpi,note:notes.join('; ')});
+    c.width=c.height=0;
+  }
+  return res;
+}
+
+// ---- store-only ZIP
+const crcT=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=b=>{let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=crcT[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0};
+function zip(files){const parts=[],cen=[];let off=0;const enc=new TextEncoder();
+  for(const f of files){const n=enc.encode(f.name),crc=crc32(f.bytes),h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint32(14,crc,true);h.setUint32(18,f.bytes.length,true);h.setUint32(22,f.bytes.length,true);h.setUint16(26,n.length,true);
+    parts.push(h.buffer,n,f.bytes);
+    const c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint32(16,crc,true);c.setUint32(20,f.bytes.length,true);c.setUint32(24,f.bytes.length,true);c.setUint16(28,n.length,true);c.setUint32(42,off,true);
+    cen.push(c.buffer,n);off+=30+n.length+f.bytes.length}
+  const cs=cen.reduce((a,p)=>a+(p.byteLength??p.length),0),e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cen,e.buffer],{type:'application/zip'})}
+
+// ---- UI
+function add(files){for(const f of files){const row=document.createElement('tr');
+  if(!SUPPORTED.includes(ext(f.name)))row.innerHTML='<td>'+esc(f.name)+'</td><td class="err">Unsupported type</td><td></td>';
+  else{row.innerHTML='<td>'+esc(f.name)+'<div class="note">'+(f.size/1048576).toFixed(1)+' MB</div></td><td class="st">Waiting</td><td class="out"></td>';queue.push({f,row})}
+  if($('rows').querySelector('td[colspan]'))$('rows').innerHTML='';$('rows').appendChild(row)}
+  $('go').disabled=!queue.length}
+$('drop').onclick=()=>$('pick').click();$('pick').onchange=e=>{add(e.target.files);e.target.value=''};
+['dragenter','dragover'].forEach(t=>$('drop').addEventListener(t,e=>{e.preventDefault();$('drop').classList.add('over')}));
+['dragleave','drop'].forEach(t=>$('drop').addEventListener(t,e=>{e.preventDefault();$('drop').classList.remove('over')}));
+$('drop').addEventListener('drop',e=>add(e.dataTransfer.files));
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>e.preventDefault());
+$('go').onclick=async()=>{$('go').disabled=true;const jobs=queue;queue=[];
+  const opt={dpi:dpiSel(),q:+$('q').value,resample:$('mode').value==='resample',assume:+$('assume').value,all:$('pages').value==='all'};
+  for(const j of jobs){const st=j.row.querySelector('.st');st.textContent='Converting...';
+    try{const r=await convert(j.f,opt);st.innerHTML='<span class="ok">Done</span>';
+      j.row.querySelector('.out').innerHTML=r.map(o=>{outputs.push(o);const u=URL.createObjectURL(new Blob([o.bytes],{type:'image/jpeg'}));o.url=u;
+        return '<img src="'+u+'" alt=""><a href="'+u+'" download="'+esc(o.name)+'">'+esc(o.name)+'</a><div class="note">'+o.w+' x '+o.h+' px at '+o.dpi+' dpi, '+(o.bytes.length/1048576).toFixed(1)+' MB'+(o.note?' - '+esc(o.note):'')+'</div>'}).join('')}
+    catch(err){st.innerHTML='<span class="err">Failed</span><div class="note">'+esc(err.message||err)+'</div>'}
+    await new Promise(r=>setTimeout(r))}
+  $('zip').disabled=!outputs.length};
+$('zip').onclick=()=>{const seen={},fs=outputs.map(o=>{let n=o.name,i=1;while(seen[n])n=o.name.replace(/\.jpg$/,'_'+(i++)+'.jpg');seen[n]=1;return{name:n,bytes:o.bytes}});
+  const a=document.createElement('a');a.href=URL.createObjectURL(zip(fs));a.download='converted-jpg.zip';a.click()};
+$('clr').onclick=()=>{queue=[];outputs.forEach(o=>URL.revokeObjectURL(o.url));outputs=[];$('rows').innerHTML='<tr><td colspan="3" class="note">No files yet.</td></tr>';$('go').disabled=true;$('zip').disabled=true};
+window.__convert=convert;
+</script></body></html>
