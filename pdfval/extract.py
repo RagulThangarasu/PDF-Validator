@@ -198,7 +198,12 @@ def _column_order(lines: list, width: float, tables: list, rules=None) -> list:
     # above a picture and "26.-30." below it are two bands, not one long left column
     heights = sorted(ln[1][3] - ln[1][1] for ln in lines)
     typical = heights[len(heights) // 2] if heights else 12
-    heading = lambda ln: ln[1][3] - ln[1][1] >= 1.35 * typical and len(ln[2]) <= 80
+    # a heading only ends a band when it actually sits over both columns (a chapter title above the
+    # whole two-column body): a short bold title set inside just one column ("WEEE directive" over its
+    # own column, "VCCI (CLASS B)" over its own column, next to it) is that column's own heading and
+    # must not cut the other column's band in two.
+    heading = lambda ln: (ln[1][3] - ln[1][1] >= 1.35 * typical and len(ln[2]) <= 80
+                           and ln[1][2] - ln[1][0] >= 0.5 * width)
     spans = lambda ln: in_table(ln[1]) or ln[1][0] < x < ln[1][2] or heading(ln)
     out, band = [], []
 

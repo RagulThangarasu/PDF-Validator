@@ -45,3 +45,10 @@ def test_as_coarse_in_prod_as_in_stage_is_not_reported(tmp_path, cfg):
 def test_far_coarser_in_stage_than_in_prod_is_reported(tmp_path, cfg):
     msgs = _pixelated(compare(_doc(tmp_path / "a.pdf", 1200), _doc(tmp_path / "b.pdf", 120), cfg))
     assert msgs and "pixels per inch" in msgs[0]
+
+
+def test_coarser_stage_not_reported_when_prod_itself_is_already_pixelated(tmp_path, cfg):
+    """Prod's own copy is below the genuine pixelated_ppi bar (110 by default): even when stage is far
+    coarser still (the ratio test alone would fire), this is prod's own defect, not a stage regression
+    against a good prod - it must not be reported here as "prod OK"."""
+    assert _pixelated(compare(_doc(tmp_path / "a.pdf", 90), _doc(tmp_path / "b.pdf", 40), cfg)) == []

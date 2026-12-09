@@ -1671,7 +1671,10 @@ def check(u: Unit) -> list[Finding]:
         kb = _block(u.b, y) if pb and _rel_width(u.b, y) >= icon_w else 1
         blocky = f", enlarged from a smaller bitmap ({kb}×{kb} pixel blocks)" if kb > ka else ""
         pa, pb = pa and pa / ka, pb and pb / kb
-        if pa and pb and pb < low and pa >= ratio * pb:
+        # prod must itself clear the genuine-quality bar (the same bar prod-pixelated's own crawl uses) -
+        # a stage copy that is only as bad as an already-pixelated prod original is prod's own defect
+        # (reported separately, prod-only, by `prod-pixelated`), not a stage regression against a good prod
+        if pa and pb and pb < low and pa >= low and pa >= ratio * pb:
             findings.append(Finding(
                 "assets", acfg.get("pixelated_severity", "error"),
                 f"Image pixelated in stage: {pb:.0f} pixels per inch as printed{blocky}, prod {pa:.0f} "

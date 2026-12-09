@@ -46,10 +46,16 @@
   .sec .n { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 11px; text-align: right; }
   .lvl2 .t { padding-left: 10px; } .lvl3 .t { padding-left: 20px; } .lvl4 .t { padding-left: 30px; }
   .st-fail { background: var(--fail); } .st-warn { background: var(--warn); } .st-pass { background: var(--pass); }
-  .pane-head { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+  .pane-head { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; align-items: center; }
   .pane-head span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pane-head .cur { color: var(--accent); font-weight: 600; flex: 1; text-align: center; }
   .pane-wrap { position: relative; }
+  .zoomctl { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+  .zoomctl button { border: 1px solid var(--line); background: var(--panel); border-radius: 4px; width: 20px; height: 20px;
+    line-height: 1; cursor: pointer; font: inherit; color: var(--ink); padding: 0; }
+  .zoomctl button:hover { background: #eef0f3; }
+  .zoomctl .pct { min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; color: var(--ink) !important; cursor: pointer; }
+  .zoomctl .pct:hover { text-decoration: underline; }
   .guide { position: absolute; left: 0; width: 10px; height: 0; border-top: 7px solid transparent; border-bottom: 7px solid transparent;
            border-left: 9px solid var(--accent); opacity: .55; pointer-events: none; transform: translateY(-7px); z-index: 4; display: none; }
   body.synced .guide { display: block; }
@@ -139,6 +145,7 @@
   <button class="chip panel" id="open-left" aria-pressed="false" title="Show / hide the sections list ([)">☰ Sections</button>
   <button class="chip sync" id="sync" aria-pressed="true" title="Scroll both PDFs together, aligned by matching text (s)">⇅ Sync scroll</button>
   <button class="chip sync" id="notes" aria-pressed="true" title="Write each issue's description beside its box on both PDFs">✎ Issue notes</button>
+  <button class="chip sync" id="zoom-link" aria-pressed="false" title="Zoom both PDFs together. Off: each side keeps its own zoom level">🔗 Link zoom</button>
   <label class="chip" title="Fit width: each document's pages fill their pane. Same text size: stage is drawn so its body text is as big as prod's (never wider than the pane)">Scale
     <select id="scale" style="border:0;background:none;font:inherit"><option value="fit">Fit width</option><option value="text">Same text size</option></select></label>
   <div class="toggles" id="check-toggles"></div>
@@ -153,10 +160,14 @@
       </select>
     </div>
     <div id="sections" role="list"></div>
-    <div class="toolbar" style="border-top:1px solid var(--line);border-bottom:0;color:var(--muted);font-size:11px"><kbd>j</kbd>/<kbd>k</kbd> next/prev section · <kbd>n</kbd> next finding · <kbd>s</kbd> sync scroll · <kbd>[</kbd> <kbd>]</kbd> panels</div>
+    <div class="toolbar" style="border-top:1px solid var(--line);border-bottom:0;color:var(--muted);font-size:11px"><kbd>j</kbd>/<kbd>k</kbd> next/prev section · <kbd>n</kbd> next finding · <kbd>s</kbd> sync scroll · <kbd>[</kbd> <kbd>]</kbd> panels · <kbd>+</kbd>/<kbd>−</kbd>/<kbd>0</kbd> zoom (hover a side), <kbd>Ctrl</kbd>+scroll</div>
   </aside>
-  <section class="pane-wrap"><div class="pane-head"><b>Baseline (prod)</b><span class="cur" id="cur-a"></span><span id="name-a"></span></div><div class="pane" id="pane-a"></div><div class="guide" aria-hidden="true"></div></section>
-  <section class="pane-wrap"><div class="pane-head"><b>Candidate (stage)</b><span class="cur" id="cur-b"></span><span id="name-b"></span></div><div class="pane" id="pane-b"></div><div class="guide" aria-hidden="true"></div></section>
+  <section class="pane-wrap"><div class="pane-head"><b>Baseline (prod)</b><span class="cur" id="cur-a"></span><span id="name-a"></span>
+    <span class="zoomctl" data-pane="a" title="Zoom baseline"><button data-zoom="out">−</button><span class="pct" data-zoom="reset" title="Reset zoom">100%</span><button data-zoom="in">+</button></span></div>
+    <div class="pane" id="pane-a"></div><div class="guide" aria-hidden="true"></div></section>
+  <section class="pane-wrap"><div class="pane-head"><b>Candidate (stage)</b><span class="cur" id="cur-b"></span><span id="name-b"></span>
+    <span class="zoomctl" data-pane="b" title="Zoom candidate"><button data-zoom="out">−</button><span class="pct" data-zoom="reset" title="Reset zoom">100%</span><button data-zoom="in">+</button></span></div>
+    <div class="pane" id="pane-b"></div><div class="guide" aria-hidden="true"></div></section>
   <div id="side">
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected="true" data-tab="findings">Section findings</button>
@@ -195,7 +206,7 @@ class Pane {
   // range: [first, last] 0-based pages to show (a web page covers one chapter of the PDF)
   // textScale(pdfPage viewport) -> scale: draw at a given text size instead of fitting the width
   constructor(el, url, range = null, nonLatin = null) {
-    this.el = el; this.url = url; this.range = range; this.pages = []; this.textScale = null;
+    this.el = el; this.url = url; this.range = range; this.pages = []; this.textScale = null; this.zoom = 1;
     this.nonLatin = new Set(nonLatin || []);   // 0-based pages whose text is a dense non-Latin script
   }
   async load() {
@@ -210,7 +221,7 @@ class Pane {
       if (i < first || i > last) { this.pages.push(null); continue; }
       const p = await this.pdf.getPage(i + 1);
       const vp = p.getViewport({ scale: 1 });
-      const scale = this.textScale ? this.textScale(vp) : width / vp.width;
+      const scale = (this.textScale ? this.textScale(vp) : width / vp.width) * this.zoom;
       const div = document.createElement('div');
       div.className = 'page'; div.dataset.index = i;
       div.style.width = vp.width * scale + 'px'; div.style.height = vp.height * scale + 'px';
@@ -411,6 +422,66 @@ $('#scale').onchange = async e => {
   if (state.current) await goto(state.current.id);
 };
 
+// ---- per-pane zoom: baseline and candidate zoom independently by default; "Link zoom" keeps
+// both at the same level (whichever side is changed, the other follows) --------------------
+const ZOOM_MIN = 0.25, ZOOM_MAX = 4, ZOOM_STEP = 1.2;
+let ZOOM_LINKED = false, LAST_PANE = null;
+const zoomPct = pane => Math.round(pane.zoom * 100);
+function updateZoomUI() {
+  document.querySelectorAll('.zoomctl').forEach(el => {
+    el.querySelector('.pct').textContent = zoomPct(el.dataset.pane === 'a' ? A : B) + '%';
+  });
+}
+async function redrawMarkers() {
+  if (SCOPE) { A.shade(SCOPE.start, true, 'Not part of this web page'); A.shade(SCOPE.end, false, 'Not part of this web page'); }
+  drawAll();
+  if (state.current) {
+    const s = state.current;
+    A.clear(); B.clear();
+    A.marker(s.baseline.start, s.title); B.marker(s.candidate.start, s.candidate_title);
+    A.marker(s.baseline.end, '', 'sec-end'); B.marker(s.candidate.end, '', 'sec-end');
+  }
+}
+async function setZoom(pane, z, { fromLink = false } = {}) {
+  z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+  const panes = ZOOM_LINKED && !fromLink ? [A, B] : [pane];
+  for (const p of panes) {
+    if (Math.abs(p.zoom - z) < 0.001) continue;
+    // the page under the focus line stays under it (a reader zooming in should not lose their place)
+    const frac = p.el.scrollHeight > p.el.clientHeight ? p.el.scrollTop / (p.el.scrollHeight - p.el.clientHeight) : 0;
+    p.zoom = z;
+    SYNC.paused++;
+    await p.load();
+    p.el.scrollTop = frac * (p.el.scrollHeight - p.el.clientHeight);
+    SYNC.paused--;
+  }
+  await redrawMarkers();
+  buildSync();
+  updateZoomUI();
+}
+document.querySelectorAll('.zoomctl').forEach(el => {
+  const pane = el.dataset.pane === 'a' ? A : B;
+  el.onclick = e => {
+    const act = e.target.closest('[data-zoom]')?.dataset.zoom; if (!act) return;
+    if (act === 'in') setZoom(pane, pane.zoom * ZOOM_STEP);
+    else if (act === 'out') setZoom(pane, pane.zoom / ZOOM_STEP);
+    else if (act === 'reset') setZoom(pane, 1);
+  };
+});
+$('#zoom-link').onclick = async () => {
+  ZOOM_LINKED = !ZOOM_LINKED;
+  $('#zoom-link').setAttribute('aria-pressed', String(ZOOM_LINKED));
+  if (ZOOM_LINKED && Math.abs(A.zoom - B.zoom) > 0.001) await setZoom(B, A.zoom, { fromLink: true });
+};
+[A, B].forEach(p => {
+  p.el.addEventListener('mouseenter', () => LAST_PANE = p);
+  p.el.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey) return;  // plain scroll still scrolls the pane as usual
+    e.preventDefault();
+    setZoom(p, p.zoom * (e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP));
+  }, { passive: false });
+});
+
 function header() {
   const s = DATA.summary;
   $('#result').textContent = s.result; $('#result').className = 'badge ' + s.result;
@@ -577,6 +648,10 @@ document.addEventListener('keydown', e => {
     const idx = state.current.findings.map((f, i) => i).filter(i => state.cats.has(state.current.findings[i].category));
     if (idx.length) focusFinding(idx[(idx.indexOf(state.finding) + 1) % idx.length]);
   }
+  // + / - zoom the pane the mouse is over (baseline by default); 0 resets it
+  if (e.key === '+' || e.key === '=') setZoom(LAST_PANE || A, (LAST_PANE || A).zoom * ZOOM_STEP);
+  if (e.key === '-') setZoom(LAST_PANE || A, (LAST_PANE || A).zoom / ZOOM_STEP);
+  if (e.key === '0') setZoom(LAST_PANE || A, 1);
 });
 
 // Public API used by the Playwright walker (e2e/walk_sections.py)
@@ -584,7 +659,7 @@ window.pdfval = { ready: false, data: DATA, sections: () => DATA.sections.map(s 
                   sync: () => ({ on: SYNC.on, points: SYNC.xa.length }), panes: { A, B } };
 
 (async () => {
-  header(); renderList(); renderSide();
+  header(); renderList(); renderSide(); updateZoomUI();
   try {
     try { SCALE_MODE = localStorage.getItem('pdfval.scale') || 'fit'; } catch (e) { /* storage blocked */ }
     $('#scale').value = SCALE_MODE;

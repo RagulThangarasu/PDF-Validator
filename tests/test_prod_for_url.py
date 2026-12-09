@@ -90,6 +90,24 @@ def test_the_misspelt_timming_counts_as_timing():
     assert not server._is_timing("RD270Q-EM-V0")
 
 
+def test_an_updates_file_is_picked_over_the_original_it_replaces(tmp_path, monkeypatch):
+    """A folder can hold both the original manual and a "…_updates" corrected re-issue of the same
+    product; the updates file is the current one and must be picked even when it sorts after the
+    original (e.g. it is the smaller file, so size-based sorting alone would favour the original)."""
+    big = b"%PDF-1.4" + b"0" * 1000
+    small = b"%PDF-1.4"
+    for rel, data in (("FM/RD24_EN_V6/EN/RD240Q_EN_UM.pdf", big),
+                      ("FM/RD24_EN_V6/EN/RD240Q_EN_UM_updates.pdf", small)):
+        f = tmp_path / "pdfs" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(data)
+    monkeypatch.setattr(server, "LIBRARY", server.Library(tmp_path / "src", tmp_path / "pdfs"))
+    monkeypatch.setattr(metadata, "load_sheet", lambda *_: [])
+    pairs = server.Pairs(tmp_path / "stage")
+    r = pairs.prod_for_url("http://aem:4502/content/guide/consumer/monitor/rd240q/en/x.html")
+    assert r["name"] == "RD240Q_EN_UM_updates.pdf"
+
+
 def test_two_folders_pair_timing_with_timing_only(tmp_path):
     """The A <-> B folder match: files whose names normalise alike but where one is a timing table
     and the other the manual are listed as unpaired, not compared against each other."""

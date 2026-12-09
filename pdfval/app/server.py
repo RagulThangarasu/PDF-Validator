@@ -1153,6 +1153,20 @@ def _match_folders(a_root: Path, b_root: Path, limit: int = 500) -> dict:
     return {"matched": matched, "only_a": only_a, "only_b": only_b}
 
 
+def _main_per_product(prod: list[dict]) -> dict[str, dict]:
+    """One file per product, out of the library's PDFs: the manual, not a "…_marked" review copy, and not
+    the original a "…_updates" file was issued to replace (a name that contains "updates" is the newer,
+    corrected manual, so it is picked over the one it supersedes regardless of which sorts first)."""
+    main: dict[str, dict] = {}
+    for f in prod:
+        cur = main.get(f["product"])
+        if cur is None or ("marked" in cur["name"].lower() and "marked" not in f["name"].lower()
+                           and not f["sub"].lower().count("images")) \
+                or ("updates" in f["name"].lower() and "updates" not in cur["name"].lower()):
+            main[f["product"]] = f
+    return main
+
+
 class Library:
     """Prod archives (.7z / .zip under pdf-prod/<FM|INDD>/) with only their PDFs extracted to
     pdf-prod-pdfs/<FM|INDD>/<archive name>/..., keeping the folder layout, so a prod PDF can be picked by
@@ -1262,11 +1276,7 @@ class Pairs:
     def suggest(self) -> dict:
         from .. import metadata
         prod = [f for f in LIBRARY.status()["files"]]
-        main: dict[str, dict] = {}
-        for f in prod:  # the library lists each product's manual first; a "…_marked" review copy is not the manual
-            if f["product"] not in main or ("marked" in main[f["product"]]["name"].lower() and "marked" not in f["name"].lower()
-                                            and not f["sub"].lower().count("images")):
-                main[f["product"]] = f
+        main = _main_per_product(prod)
         norm = {k: metadata._norm(k) for k in main}
         try:
             rows = metadata.load_sheet(metadata.default_sheet())
@@ -1309,11 +1319,7 @@ class Pairs:
         names = ([segs[k - 1]] if k else []) + [x for x in reversed(segs[:-1] if k is None else segs[:k - 1])
                                                 if x.lower() not in skip and not is_lang(x)]
         prod = LIBRARY.status()["files"]
-        main: dict[str, dict] = {}
-        for f in prod:
-            if f["product"] not in main or ("marked" in main[f["product"]]["name"].lower() and "marked" not in f["name"].lower()
-                                            and not f["sub"].lower().count("images")):
-                main[f["product"]] = f
+        main = _main_per_product(prod)
         norm = {key: metadata._norm(key) for key in main}
         try:
             rows = metadata.load_sheet(metadata.default_sheet())

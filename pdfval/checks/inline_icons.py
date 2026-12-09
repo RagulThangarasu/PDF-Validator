@@ -115,6 +115,9 @@ def check(u: Unit) -> list[Finding]:
         return []
     A, B = u.a, u.b
     lo, hi, reach = cfg.get("min_pt", 6), cfg.get("max_pt", 30), cfg.get("reach_pt", 14)
+    # the genuine-quality floor (same one prod-pixelated's own prod-only crawl uses) - an icon this low
+    # in prod itself is already prod's own defect, not a stage regression against a sharp prod
+    genuine_floor = u.cfg.get("assets", {}).get("pixelated_ppi", 110)
     a2b = dict(u.pairs)
     by_page: dict = defaultdict(list)
     for i in range(*u.a_range):
@@ -218,7 +221,8 @@ def check(u: Unit) -> list[Finding]:
                     found["smaller"].append((box, page, Loc(spage, sbox), f"{where} ({ratio:.0%} of prod's size)"))
                 elif ratio > cfg.get("bigger_than", 1.34):
                     found["bigger"].append((box, page, Loc(spage, sbox), f"{where} ({ratio:.0%} of prod's size)"))
-                elif sdpi is not None and sdpi < cfg.get("min_dpi", 200) and (dpi is None or dpi >= 1.4 * sdpi):
+                elif sdpi is not None and sdpi < cfg.get("min_dpi", 200) \
+                        and (dpi is None or (dpi >= genuine_floor and dpi >= 1.4 * sdpi)):
                     found["pixelated"].append((box, page, Loc(spage, sbox),
                                                f"{where} ({sdpi:.0f} dpi; prod: {'vector' if dpi is None else f'{dpi:.0f} dpi'})"))
     out = []

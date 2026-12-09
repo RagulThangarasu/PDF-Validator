@@ -114,6 +114,23 @@ def main(argv: list[str] | None = None) -> int:
     fo.add_argument("--no-per-publication", action="store_true",
                     help="only the combined report; skip the one-file-per-publication folder")
 
+    pz = sub.add_parser("pixelated", help="one consolidated report over all publications for pixelated "
+                                          "artwork and missing image labels: a stage picture or inline icon "
+                                          "printed from far fewer pixels per inch than prod's own copy of it, "
+                                          "or a stage picture missing a label / callout number prod's copy has")
+    pz.add_argument("folder", help="the runs folder (each run's results.json is read)")
+    pz.add_argument("--out", default="", help="where to write it (default: <folder>/_combined)")
+    pz.add_argument("--batch", default="", help="only the runs of this batch (folder = runs/)")
+
+    ppz = sub.add_parser("prod-pixelated", help="one consolidated report over every product in the prod "
+                                                "library (pdf-prod-pdfs, pdf-prod) for pixelated artwork "
+                                                "in the prod (source) PDF itself - no stage, no "
+                                                "comparison run, just each prod picture or icon crawled "
+                                                "and measured on its own")
+    ppz.add_argument("--root", default="", help="the prod PDFs folder (default: pdf-prod-pdfs)")
+    ppz.add_argument("--archives", default="", help="the prod archives folder (default: pdf-prod)")
+    ppz.add_argument("--out", default="", help="where to write it (default: runs/_combined)")
+
     sd = sub.add_parser("sitediff", help="validate one AEM guide tree against another, page by page "
                                         "(two live site roots, not a PDF)")
     sd.add_argument("a", help="the A root, e.g. http://host:4502/content/guide/rs-joshi/en")
@@ -155,6 +172,18 @@ def main(argv: list[str] | None = None) -> int:
         if got["per_publication"]:
             print(f"   per publication: {len(got['per_publication'])} file(s) in "
                   f"{Path(got['per_publication'][0]).parent}")
+        return 0
+    if args.cmd == "pixelated":
+        from .report import pixelated_report
+        got = pixelated_report.build(args.folder, args.out or None, batch=args.batch or None)
+        print(f"{got['publications']} publication(s) affected, {got['rows']} finding(s)")
+        print(f"report: {got['pdf']}\n   csv: {got['csv']}")
+        return 0
+    if args.cmd == "prod-pixelated":
+        from .report import prod_pixelated_report
+        got = prod_pixelated_report.build(args.root or None, args.archives or None, args.out or None)
+        print(f"{got['publications']} product(s) affected, {got['rows']} finding(s)")
+        print(f"report: {got['pdf']}\n   csv: {got['csv']}")
         return 0
     if args.cmd == "bundle":
         from .report import bundle
