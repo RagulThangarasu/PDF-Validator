@@ -1,0 +1,214 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Image URLs</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #fff; --ink: #1b2130; --muted: #667085; --line: #e4e7ec; --soft: #f9fafb;
+    --accent: #0f766e; --accent-ink: #fff; --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--bg));
+    --fail: #d92d20; --warn: #b54708; --pass: #067647;
+    --radius: 10px; --shadow: 0 1px 2px rgb(16 24 40 / .06), 0 1px 3px rgb(16 24 40 / .08);
+  }
+  :root[data-theme="dark"] { --bg:#0f1218; --panel:#171b23; --ink:#e6e8ec; --muted:#98a2b3; --line:#2a303b; --soft:#1d222c;
+    --accent:#2dd4bf; --accent-ink:#042f2e; --fail:#f97066; --warn:#fdb022; --pass:#47cd89; --shadow:none; }
+  @media (prefers-color-scheme: dark) {
+    :root[data-theme="system"] { --bg:#0f1218; --panel:#171b23; --ink:#e6e8ec; --muted:#98a2b3; --line:#2a303b; --soft:#1d222c;
+      --accent:#2dd4bf; --accent-ink:#042f2e; --fail:#f97066; --warn:#fdb022; --pass:#47cd89; --shadow:none; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  header.top { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:24px; padding:0 24px; height:56px;
+               background:var(--panel); border-bottom:1px solid var(--line); }
+  .brand { font-weight:700; display:flex; align-items:center; gap:8px; }
+  .brand .logo { width:26px; height:26px; border-radius:7px; background:var(--accent); color:var(--accent-ink); display:grid; place-items:center; font-size:13px; }
+  nav a { color:var(--muted); padding:17px 2px; margin-right:18px; border-bottom:2px solid transparent; }
+  nav a.on { color:var(--ink); border-bottom-color:var(--accent); }
+  main { max-width:1320px; margin:0 auto; padding:24px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:0 0 12px; }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:18px; margin-bottom:16px; }
+  .btn { border:1px solid var(--line); background:var(--panel); padding:8px 14px; border-radius:8px; cursor:pointer;
+         display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+  .btn.primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+  .btn[disabled] { opacity:.5; cursor:not-allowed; }
+  .btn.sm { padding:5px 10px; font-size:13px; }
+  textarea { width:100%; min-height:160px; padding:10px 12px; border:1px solid var(--line); border-radius:8px;
+             background:var(--soft); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; resize:vertical; }
+  input[type=text], input[type=password], input[type=number] { padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--soft); }
+  .row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .spacer { flex:1 1 auto; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; font-size:13px; }
+  th { background:var(--soft); font-weight:600; position:sticky; top:0; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; }
+  .tile { border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--soft); }
+  .tile b { display:block; font-size:22px; line-height:1.2; }
+  .pill { font-size:11.5px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); white-space:nowrap; }
+  .f { color:var(--fail); border-color:color-mix(in srgb, var(--fail) 40%, var(--line)); }
+  .p { color:var(--pass); border-color:color-mix(in srgb, var(--pass) 40%, var(--line)); }
+  .s { color:var(--muted); }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; word-break:break-all; }
+  .topic { border:1px solid var(--line); border-radius:8px; margin-bottom:10px; overflow:hidden; }
+  .topic > summary { padding:10px 12px; cursor:pointer; background:var(--soft); }
+  .topic > div { padding:0 12px 10px; }
+  .bar { height:6px; background:var(--line); border-radius:999px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); width:0; transition:width .3s; }
+
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; margin:14px 0 10px; }
+  .tabs button { border:1px solid var(--line); background:var(--panel); padding:6px 12px; border-radius:999px; cursor:pointer; }
+  .tabs button.on { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+  .tile.bad b { color:var(--fail); } .tile.good b { color:var(--pass); }
+  pre.log { background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:10px; max-height:230px; overflow:auto; font-size:12px; margin:10px 0 0; }
+  .k-Static,.k-Static\+cache-buster{background:#d7f0db;color:#14532d} .k-Dynamic{background:#fcebc9;color:#7a3e00} .k-Inline{background:#e1e6f0;color:#344054}
+  .kind { padding:1px 8px; border-radius:999px; font-size:11.5px; font-weight:600; white-space:nowrap; }
+  .tablewrap { max-height:620px; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+  .issue { color:var(--fail); font-size:12px; }
+  td.url { max-width:520px; word-break:break-all; }
+</style>
+
+<header class="top">
+  <div class="brand"><span class="logo">PV</span> pdfval</div>
+  <nav><a href="/">Runs</a><a href="/links">Link check &amp; Guide A ⇄ B</a><a href="/pdfdiff">PDF A ⇄ B</a><a href="/imageurls" class="on">Image URLs</a></nav>
+</header>
+
+<main>
+  <h1>Image URLs</h1>
+  <p class="muted">Paste the guide URLs, one per line. Each guide is opened, its <b>left navigation</b> is read, and every page of it is
+    visited <b>one by one</b>. Each picture on each page is classified as <b>Static</b> (a plain image file),
+    <b>Dynamic</b> (generated on request: Dynamic Media, AEM image component, a resize / format query, a servlet, ...) or <b>Inline</b>,
+    and checked: <b>broken</b> (does not load, HTTP error, not an image), <b>upscaled</b> (shown larger than its original size),
+    <b>oversized</b> (original much larger than shown), <b>stretched</b>, <b>overflowing</b>, or a <b>heavy</b> file.
+    <code>?wcmmode=disabled</code> is removed from every URL.</p>
+  <div class="card">
+    <textarea id="urls" placeholder="https://author.example.com/content/guide/consumer/projector/x/en/index.html
+https://..."></textarea>
+    <div class="row" style="margin-top:10px">
+      <label><input type="checkbox" id="nav" checked> Follow the left navigation (every page)</label>
+      <label><input type="checkbox" id="content"> Page content only (skip nav / header / footer)</label>
+      <label title="Ask each distinct image URL for its status, type and size - needed to find broken images"><input type="checkbox" id="check" checked> Check each image URL</label>
+      <label>Max pages per guide <input type="number" id="max" value="0" min="0" style="width:80px" title="0 = every page"></label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label title="Each guide's pictures are matched to the pictures of its prod PDF and compared with the original size there"><input type="checkbox" id="auto" checked> Cross-validate against the source (prod) PDF, found from each guide's URL</label>
+      <input type="text" id="srcpdf" placeholder="…or one PDF for all (path). Per line: URL | /path/to.pdf" style="flex:1;min-width:280px">
+      <label class="muted small" title="Oversized when the web file has more than this x the pixels of the source picture">file ×<input type="number" id="ff" value="1.25" step="0.05" min="1" style="width:70px"></label>
+      <label class="muted small" title="Oversized when the page shows a picture larger than this x the size the source prints it">shown ×<input type="number" id="df" value="1.5" step="0.1" min="1" style="width:70px"></label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <span class="muted small">AEM login (empty = the one saved on the Runs page)</span>
+      <input type="text" id="user" placeholder="user" style="width:150px"><input type="password" id="pw" placeholder="password" style="width:150px">
+    </div>
+    <details style="margin-top:8px"><summary class="muted small">Extra rules</summary>
+      <div class="row" style="margin-top:6px;align-items:flex-start">
+        <textarea id="dynp" style="min-height:60px;flex:1" placeholder="Dynamic when the URL matches (regex, one per line)"></textarea>
+        <textarea id="statp" style="min-height:60px;flex:1" placeholder="Static when the URL matches (regex, one per line)"></textarea>
+      </div>
+    </details>
+    <div class="row" style="margin-top:12px">
+      <button class="btn primary" id="go">Check images</button><button class="btn" id="stop" disabled>Stop (keeps what was found)</button>
+      <span id="msg" class="muted small"></span><span class="spacer"></span>
+      <a class="btn" id="dlx" style="display:none" href="/api/imageurls/xlsx">⬇ Excel</a><a class="btn" id="dlc" style="display:none" href="/api/imageurls/csv">⬇ CSV</a>
+    </div>
+    <pre class="log" id="log" style="display:none"></pre>
+  </div>
+
+  <div id="out" style="display:none">
+    <div class="tiles" id="tiles"></div>
+    <div class="tabs" id="tabs"></div>
+    <div class="row" style="margin-bottom:8px"><input type="text" id="q" placeholder="Filter by page, URL or issue" style="width:340px"><span class="muted small" id="count"></span></div>
+    <div class="tablewrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let DATA = null, TAB = 'source', timer = null;
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const has = (r, w) => (r['Issues'] || '').includes(w);
+const TABS = {
+  source:  ['Oversized / blackout vs source', r => ['OVERSIZED','BLACKOUT','DIFFERENT'].includes(r['Source check'])],
+  pass:    ['Pass vs source', r => r['Source check'] === 'PASS'],
+  issues:  ['All issues', r => r['Issues']],
+  broken:  ['Broken', r => has(r, 'BROKEN')],
+  size:    ['Upscaled / oversized / stretched', r => ['UPSCALED','OVERSIZED','STRETCHED','OVERFLOWS','HEAVY'].some(k => has(r, k))],
+  dynamic: ['Dynamic URLs', r => r['Kind'] === 'Dynamic'],
+  static:  ['Static URLs', r => r['Kind'].startsWith('Static')],
+  all:     ['Every image', r => true],
+  pages:   ['Pages', null],
+};
+function pagesOf(rows) {
+  const m = new Map();
+  for (const r of rows) {
+    const k = r['Start URL'] + '|' + r['Page #'];
+    const p = m.get(k) || {start: r['Start URL'], n: +r['Page #'], page: r['Page'], url: r['Page URL'], images: 0, st: 0, dy: 0, inl: 0, br: 0, sz: 0};
+    p.images++; if (r['Kind'].startsWith('Static')) p.st++; else if (r['Kind'] === 'Dynamic') p.dy++; else p.inl++;
+    if (has(r, 'BROKEN')) p.br++; if (TABS.size[1](r)) p.sz++;
+    m.set(k, p);
+  }
+  return [...m.values()];
+}
+function render() {
+  const rows = DATA.rows || [];
+  $('out').style.display = rows.length || DATA.running ? '' : 'none';
+  const c = f => rows.filter(f).length, pg = pagesOf(rows);
+  $('tiles').innerHTML = [
+    ['Pages checked', pg.length, ''], ['Images', rows.length, ''], ['Unique URLs', new Set(rows.map(r => r['Image URL (absolute)'])).size, ''],
+    ['Static', c(TABS.static[1]), 'good'], ['Dynamic', c(TABS.dynamic[1]), ''], ['Inline', c(r => r['Kind'] === 'Inline'), ''],
+    ['Oversized vs source', c(r => r['Source check'] === 'OVERSIZED'), c(r => r['Source check'] === 'OVERSIZED') ? 'bad' : 'good'],
+    ['Blackout / different', c(r => ['BLACKOUT','DIFFERENT'].includes(r['Source check'])), c(r => ['BLACKOUT','DIFFERENT'].includes(r['Source check'])) ? 'bad' : 'good'],
+    ['Pass vs source', c(TABS.pass[1]), 'good'], ['Broken', c(TABS.broken[1]), c(TABS.broken[1]) ? 'bad' : 'good'], ['Size problems', c(TABS.size[1]), c(TABS.size[1]) ? 'bad' : 'good'],
+  ].map(([k, v, cl]) => `<div class="tile ${cl}"><span class="muted small">${k}</span><b>${v}</b></div>`).join('');
+  $('tabs').innerHTML = Object.entries(TABS).map(([k, [n, f]]) =>
+    `<button data-t="${k}" class="${k === TAB ? 'on' : ''}">${n}${f ? ' (' + c(f) + ')' : ' (' + pg.length + ')'}</button>`).join('');
+  $('tabs').querySelectorAll('button').forEach(b => b.onclick = () => { TAB = b.dataset.t; render(); });
+  const q = $('q').value.toLowerCase();
+  if (TAB === 'pages') {
+    $('thead').innerHTML = '<tr><th>#</th><th>Page (left nav)</th><th>URL</th><th>Images</th><th>Static</th><th>Dynamic</th><th>Inline</th><th>Broken</th><th>Size</th></tr>';
+    const list = pg.filter(p => !q || (p.page + p.url).toLowerCase().includes(q));
+    $('tbody').innerHTML = list.map(p => `<tr><td>${p.n}</td><td>${esc(p.page)}</td><td class="url"><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url)}</a></td>
+      <td>${p.images}</td><td>${p.st}</td><td>${p.dy}</td><td>${p.inl}</td><td class="${p.br ? 'issue' : ''}">${p.br}</td><td class="${p.sz ? 'issue' : ''}">${p.sz}</td></tr>`).join('');
+    $('count').textContent = list.length + ' pages';
+    return;
+  }
+  $('thead').innerHTML = '<tr><th>Page</th><th>Image URL</th><th>Kind</th><th>Why</th><th>Natural → shown</th><th>Source PDF</th><th>HTTP</th><th>Issues</th></tr>';
+  let list = rows.filter(TABS[TAB][1]);
+  if (q) list = list.filter(r => (r['Page'] + r['Page URL'] + r['Image URL (absolute)'] + r['Issues']).toLowerCase().includes(q));
+  const shown = list.slice(0, 1500);
+  const FAIL = ['OVERSIZED', 'BLACKOUT', 'DIFFERENT'];
+  $('tbody').innerHTML = shown.map(r => `<tr style="${FAIL.includes(r['Source check']) ? 'background:color-mix(in srgb,var(--fail) 10%,transparent)' : ''}">
+    <td><a href="${esc(r['Page URL'])}" target="_blank" rel="noopener">${esc(r['Page'])}</a><div class="muted small">${esc(r['Region'])}</div></td>
+    <td class="url"><a href="${esc(r['Image URL (absolute)'])}" target="_blank" rel="noopener">${esc(r['Image URL (absolute)'])}</a>${r['Alt text'] ? '<div class="muted small">alt: ' + esc(r['Alt text']) + '</div>' : ''}</td>
+    <td><span class="kind k-${esc(r['Kind'])}">${esc(r['Kind'])}</span><div class="muted small">${esc(r['Type'])}</div></td>
+    <td class="small">${esc(r['Why'])}</td>
+    <td class="small">${esc(r['Natural px'])}${r['Shown px'] ? ' → ' + esc(r['Shown px']) : ''}</td><td class="small"><b class="${FAIL.includes(r['Source check']) ? 'issue' : r['Source check'] === 'PASS' ? '' : 'muted'}" style="${r['Source check'] === 'PASS' ? 'color:var(--pass)' : ''}">${esc(r['Source check'] === 'n/a' ? '' : r['Source check'])}</b>
+      ${r['Source picture px'] ? '<div>source ' + esc(r['Source picture px']) + ' px' + (r['Source page'] ? ', p.' + esc(r['Source page']) : '') + '</div>' : ''}${r['Source printed (css px)'] ? '<div class="muted">prints at ' + esc(r['Source printed (css px)']) + '</div>' : ''}</td>
+    <td>${esc(r['HTTP status'])}</td>
+    <td class="issue">${esc(r['Issues']).split('; ').join('<br>')}</td></tr>`).join('');
+  $('count').textContent = list.length + ' rows' + (list.length > shown.length ? ' (first 1500 shown - the Excel has all)' : '');
+}
+async function poll() {
+  try { DATA = await (await fetch('/api/imageurls')).json(); } catch (e) { return; }
+  $('go').disabled = DATA.running; $('stop').disabled = !DATA.running;
+  $('log').style.display = (DATA.log || []).length ? '' : 'none';
+  $('log').textContent = (DATA.log || []).join('\n'); $('log').scrollTop = 1e9;
+  $('dlx').style.display = DATA.files && DATA.files.xlsx ? '' : 'none'; $('dlc').style.display = DATA.files && DATA.files.csv ? '' : 'none';
+  $('msg').textContent = DATA.error || (DATA.running ? 'Checking page by page…' : DATA.finished ? 'Finished ' + DATA.finished : '');
+  render();
+  if (!DATA.running && timer) { clearInterval(timer); timer = null; }
+}
+$('go').onclick = async () => {
+  const r = await fetch('/api/imageurls', {method: 'POST', body: JSON.stringify({
+    urls: $('urls').value, follow_nav: $('nav').checked, content_only: $('content').checked, no_check: !$('check').checked,
+    auto_source: $('auto').checked, source_pdf: $('srcpdf').value, oversize_factor: +$('ff').value, display_factor: +$('df').value,
+    max_pages: +$('max').value || 0, user: $('user').value, password: $('pw').value,
+    dynamic_pattern: $('dynp').value, static_pattern: $('statp').value})});
+  const j = await r.json();
+  if (j.error) { $('msg').textContent = j.error; return; }
+  clearInterval(timer); timer = setInterval(poll, 2000); poll();
+};
+$('stop').onclick = async () => { await fetch('/api/imageurls/stop', {method: 'POST', body: '{}'}); poll(); };
+$('q').oninput = () => DATA && render();
+poll().then(() => { if (DATA && DATA.running) timer = setInterval(poll, 2000); });
+</script>

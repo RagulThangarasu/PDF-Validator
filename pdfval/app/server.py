@@ -738,10 +738,117 @@ def _apply_options(cfg: dict, o: dict) -> None:
             cfg["style"]["severity"][prop] = o[f"sev_{prop}"]
 
 
+class ImageUrlAudit:
+    """The Image URLs page: image_url_audit.py run as a child process (one at a time). Its progress lines
+    and its CSV are read back for the page; the Excel is offered for download. Output: runs/_imageurls/<time>/."""
+    SCRIPT = Path(__file__).resolve().parents[2] / "image_url_audit.py"
+
+    def __init__(self, jobs: "Jobs"):
+        self.jobs = jobs
+        self.lock = threading.Lock()
+        self.proc = None
+        self.state = {"running": False, "log": [], "dir": "", "error": "", "started": "", "finished": "", "urls": []}
+
+    def start(self, req: dict) -> dict:
+        import subprocess, sys
+        urls = [u.strip() for u in str(req.get("urls") or "").splitlines() if u.strip() and not u.strip().startswith("#")]
+        if not urls:
+            raise ValueError("Paste at least one guide URL")
+        with self.lock:
+            if self.proc and self.proc.poll() is None:
+                raise ValueError("An image URL check is already running")
+            out = self.jobs.dir / "_imageurls" / datetime.now().strftime("%Y%m%d-%H%M%S")
+            out.mkdir(parents=True, exist_ok=True)
+            # each guide is cross-validated against its source (prod) PDF: the one typed in the box, a
+            # "URL | /path.pdf" line, or - by default - the prod PDF found from the guide's own URL
+            fixed, lines, sources = str(req.get("source_pdf") or "").strip(), [], {}
+            for u in urls:
+                u, _, own = (x.strip() for x in u.partition("|"))
+                pdf = own or fixed
+                if not pdf and req.get("auto_source", True):
+                    try:
+                        pdf = PAIRS.prod_for_url(u).get("prod") or ""
+                    except Exception:
+                        pdf = ""
+                lines.append(f"{u} | {pdf}" if pdf else u)
+                sources[u] = pdf
+            (out / "urls.txt").write_text("\n".join(lines), encoding="utf-8")
+            cfg = self.jobs.aem_config()
+            user = str(req.get("user") or cfg.get("user") or "")
+            pw = str(req.get("password") or cfg.get("password") or "")
+            cmd = [sys.executable, str(self.SCRIPT), "--urls-file", str(out / "urls.txt"), "--out", str(out / "image-urls.xlsx")]
+            if not req.get("follow_nav", True):
+                cmd.append("--no-nav")
+            if req.get("content_only"):
+                cmd.append("--content-only")
+            if req.get("keep_wcmmode"):
+                cmd.append("--keep-wcmmode")
+            if req.get("no_check"):
+                cmd.append("--no-check")
+            if int(req.get("max_pages") or 0) > 0:
+                cmd += ["--max-pages", str(int(req["max_pages"]))]
+            for k, flag in (("dynamic_pattern", "--dynamic-pattern"), ("static_pattern", "--static-pattern")):
+                for pat in str(req.get(k) or "").splitlines():
+                    if pat.strip():
+                        cmd += [flag, pat.strip()]
+            env = dict(os.environ, PYTHONUNBUFFERED="1")
+            if user and pw:
+                cmd += ["--user", user, "--password-env", "IMGAUDIT_PW"]
+                env["IMGAUDIT_PW"] = pw
+            for k, flag in (("oversize_factor", "--oversize-factor"), ("display_factor", "--display-factor")):
+                if float(req.get(k) or 0) > 0:
+                    cmd += [flag, str(float(req[k]))]
+            self.state = {"running": True, "log": [], "dir": str(out), "error": "", "urls": urls, "sources": sources,
+                          "started": datetime.now().isoformat(timespec="seconds"), "finished": ""}
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+                                         cwd=str(self.SCRIPT.parent))
+            threading.Thread(target=self._pump, args=(self.proc,), daemon=True).start()
+        return self.status(rows=False)
+
+    def _pump(self, proc) -> None:
+        for line in proc.stdout:
+            with self.lock:
+                self.state["log"].append(line.rstrip())
+                del self.state["log"][:-400]
+        code = proc.wait()
+        with self.lock:
+            self.state["running"] = False
+            self.state["finished"] = datetime.now().isoformat(timespec="seconds")
+            if code not in (0, None) and not self.state["error"]:
+                self.state["error"] = f"The check stopped (exit {code}). The rows found so far are kept."
+
+    def stop(self) -> dict:
+        with self.lock:
+            if self.proc and self.proc.poll() is None:
+                self.proc.send_signal(2)   # Ctrl-C: the script writes the Excel with what it has
+        return self.status(rows=False)
+
+    def status(self, rows: bool = True) -> dict:
+        with self.lock:
+            st = dict(self.state)
+            st["log"] = st["log"][-60:]
+        d = Path(st["dir"]) if st["dir"] else None
+        st["files"] = {k: f"image-urls.{k}" for k in ("xlsx", "csv") if d and (d / f"image-urls.{k}").exists()}
+        if rows and d and (d / "image-urls.csv").exists():
+            import csv
+            try:
+                with (d / "image-urls.csv").open(newline="", encoding="utf-8-sig") as fh:
+                    st["rows"] = list(csv.DictReader(fh))[:30000]
+            except (OSError, csv.Error):
+                st["rows"] = []
+        return st
+
+    def file(self, name: str) -> Path | None:
+        d = self.state.get("dir")
+        f = Path(d) / name if d else None
+        return f if f and name in ("image-urls.xlsx", "image-urls.csv") and f.is_file() else None
+
+
 def make_handler(jobs: Jobs, root: Path):
     meta = MetadataCheck(jobs)
     links = LinkChecker(jobs)
     sitediff_job = SiteDiffer(jobs)
+    imgurls = ImageUrlAudit(jobs)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -803,6 +910,13 @@ def make_handler(jobs: Jobs, root: Path):
                     return self._file(STATIC / "index.html", no_cache=True)
                 if p in ("/links", "/links.html"):   # the link check: its own page, no PDF comparison
                     return self._file(STATIC / "links.html", no_cache=True)
+                if p in ("/imageurls", "/imageurls.html"):   # image URLs: static vs dynamic, broken, sizes
+                    return self._file(STATIC / "imageurls.html", no_cache=True)
+                if p == "/api/imageurls":
+                    return self._json(imgurls.status())
+                if m := re.fullmatch(r"/api/imageurls/(xlsx|csv)", p):
+                    f = imgurls.file(f"image-urls.{m[1]}")
+                    return self._file(f, download=f"image-urls.{m[1]}") if f else self._json({"error": "no report yet"}, 404)
                 if p in ("/pdfdiff", "/pdfdiff.html"):   # upload two PDFs, find every difference visually - no AEM options
                     return self._file(STATIC / "pdfdiff.html", no_cache=True)
                 if p == "/api/linkcheck":
@@ -1006,6 +1120,13 @@ def make_handler(jobs: Jobs, root: Path):
                                         batch=bid)
                             for x in req.get("pairs", []) if x.get("baseline") and x.get("candidate")]
                     return self._json({"batch": bid, "runs": [j["id"] for j in made]}, 201)
+                if p.path == "/api/imageurls":
+                    try:
+                        return self._json(imgurls.start(json.loads(self._body() or b"{}")))
+                    except ValueError as e:
+                        return self._json({"error": str(e)}, 400)
+                if p.path == "/api/imageurls/stop":
+                    return self._json(imgurls.stop())
                 if p.path == "/api/linkcheck":
                     try:
                         return self._json(links.start(json.loads(self._body() or b"{}")))
